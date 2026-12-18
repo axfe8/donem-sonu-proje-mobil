@@ -26,7 +26,7 @@ import { useFinancialSummary } from '@/hooks/useFinancialSummary';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { analyzeVoiceInput } from '@/services/geminiService';
-import { speakTurkishInstant } from '@/services/speechService';
+import { speakTurkish } from '@/services/speechService';
 import { IncomeKind } from '@/types/finance';
 import { formatCurrency, getTodayIsoDate, parseAmountInput } from '@/utils/formatters';
 
@@ -109,7 +109,7 @@ export default function AddIncomeScreen() {
       });
 
       if (preferences.readAloud) {
-        speakTurkishInstant(`${formatCurrency(amount)} tutarındaki geliriniz kaydedildi.`);
+        speakTurkish(`${formatCurrency(amount)} tutarındaki geliriniz kaydedildi.`);
       }
 
       router.back();

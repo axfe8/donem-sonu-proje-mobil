@@ -12,7 +12,6 @@ import React, { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { TtsLoadingOverlay } from '@/components/TtsLoadingOverlay';
 import { AuthProvider } from '@/context/AuthContext';
 import { PendingTransactionProvider } from '@/context/PendingTransactionContext';
 import { PreferencesProvider, usePreferences } from '@/context/PreferencesContext';
@@ -50,8 +49,6 @@ function AppNavigator() {
         {/* Kategori harcama kayitlari detay ve silme ekrani */}
         <Stack.Screen name="category-detail" />
       </Stack>
-      {/* Gemini Noral TTS hazirlanirken ekran gecisini engelleyen katman */}
-      <TtsLoadingOverlay />
     </>
   );
 }

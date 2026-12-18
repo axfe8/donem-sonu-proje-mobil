@@ -27,7 +27,7 @@ import { FONT_FAMILY, scaledSize } from '@/constants/typography';
 import { usePendingTransaction } from '@/context/PendingTransactionContext';
 import { usePreferences } from '@/context/PreferencesContext';
 import { useTransactions } from '@/hooks/useTransactions';
-import { speakTurkishInstant } from '@/services/speechService';
+import { speakTurkish } from '@/services/speechService';
 import { CategoryId, TransactionType } from '@/types/finance';
 import {
   formatCurrency,
@@ -114,7 +114,7 @@ export default function ConfirmTransactionScreen() {
       setIsEditing(false);
 
       if (preferences.readAloud) {
-        speakTurkishInstant(`${formatCurrency(finalAmount)} tutarındaki kaydınız başarıyla eklendi.`);
+        speakTurkish(`${formatCurrency(finalAmount)} tutarındaki kaydınız başarıyla eklendi.`);
       }
 
       router.replace('/(tabs)/summary');

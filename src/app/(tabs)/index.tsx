@@ -30,7 +30,7 @@ import { useTransactions } from '@/hooks/useTransactions';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
 import { addChatMessage, subscribeChatMessages } from '@/services/chatRepository';
 import { analyzeTextInput, analyzeVoiceInput } from '@/services/geminiService';
-import { speakTurkish, speakTurkishInstant, stopSpeaking } from '@/services/speechService';
+import { speakTurkish, stopSpeaking } from '@/services/speechService';
 import { ChatMessage, GeminiAnalysisResult } from '@/types/finance';
 
 // Ilk acilista sohbet bosken gosterilen karsilama balonu.
@@ -104,8 +104,7 @@ export default function AssistantScreen() {
       });
 
       if (preferences.readAloud) {
-        // Kisa sistem yonlendirmesi aninda (0 ms) okunur, onay ekranina geciste kesilmez.
-        speakTurkishInstant('Sesiniz anlaşıldı. Şimdi onay ekranından kontrol edip kaydedebilirsiniz.');
+        speakTurkish('Sesiniz anlaşıldı. Şimdi onay ekranından kontrol edip kaydedebilirsiniz.');
       }
 
       router.push('/(tabs)/confirm');
