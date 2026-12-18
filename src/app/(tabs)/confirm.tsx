@@ -618,6 +618,7 @@ const styles = StyleSheet.create({
   },
   amountValue: {
     fontFamily: FONT_FAMILY.firaCodeBold,
+    fontVariant: ['tabular-nums'],
   },
   editForm: {
     gap: SPACING.md,
@@ -642,6 +643,7 @@ const styles = StyleSheet.create({
   },
   amountInput: {
     fontFamily: FONT_FAMILY.firaCodeBold,
+    fontVariant: ['tabular-nums'],
   },
   categoryWrap: {
     flexDirection: 'row',

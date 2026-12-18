@@ -526,6 +526,7 @@ const styles = StyleSheet.create({
   },
   metricAmount: {
     fontFamily: FONT_FAMILY.firaCodeBold,
+    fontVariant: ['tabular-nums'],
     textAlign: 'right',
     flexShrink: 1,
   },
@@ -578,6 +579,7 @@ const styles = StyleSheet.create({
   },
   categoryAmount: {
     fontFamily: FONT_FAMILY.firaCodeBold,
+    fontVariant: ['tabular-nums'],
     textAlign: 'right',
   },
   bottomCta: {

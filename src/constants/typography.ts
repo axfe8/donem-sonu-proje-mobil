@@ -1,12 +1,15 @@
 // Akrep Tasarim Sistemi tipografi sabitleri.
-// Basliklarda Lexend, govdede Open Sans, tutarlarda Fira Code kullanilir.
+// Gorsel tutarlilik ve az goren/yasli kullanicilar icin yuksek okunabilirlik amaciyla
+// tum uygulamada tek font ailesi olarak Atkinson Hyperlegible kullanilir.
 
 export const FONT_FAMILY = {
-  lexendBold: 'Lexend_700Bold',
-  lexendSemiBold: 'Lexend_600SemiBold',
-  openSansRegular: 'OpenSans_400Regular',
-  openSansBold: 'OpenSans_700Bold',
-  firaCodeBold: 'FiraCode_700Bold',
+  // Basliklar, vurgulu etiketler ve parasal tutarlar icin kalin agirlik
+  lexendBold: 'AtkinsonHyperlegible_700Bold',
+  lexendSemiBold: 'AtkinsonHyperlegible_700Bold',
+  openSansBold: 'AtkinsonHyperlegible_700Bold',
+  firaCodeBold: 'AtkinsonHyperlegible_700Bold',
+  // Govde metinleri ve aciklamalar icin normal agirlik
+  openSansRegular: 'AtkinsonHyperlegible_400Regular',
 } as const;
 
 // Buyuk yazi modu aciksa tum punto degerlerini okunakli bir oranda buyutur.

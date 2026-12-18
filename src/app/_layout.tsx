@@ -1,9 +1,10 @@
 // Uygulamanin kok duzeni (Root Layout):
 // Google fontlarini yukler, saglayicilari (Preferences, Auth, PendingTransaction) sarar ve Stack ekranlarini tanimlar.
 
-import { FiraCode_700Bold } from '@expo-google-fonts/fira-code';
-import { Lexend_600SemiBold, Lexend_700Bold } from '@expo-google-fonts/lexend';
-import { OpenSans_400Regular, OpenSans_700Bold } from '@expo-google-fonts/open-sans';
+import {
+  AtkinsonHyperlegible_400Regular,
+  AtkinsonHyperlegible_700Bold,
+} from '@expo-google-fonts/atkinson-hyperlegible';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
@@ -53,11 +54,8 @@ function AppNavigator() {
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
-    Lexend_700Bold,
-    Lexend_600SemiBold,
-    OpenSans_400Regular,
-    OpenSans_700Bold,
-    FiraCode_700Bold,
+    AtkinsonHyperlegible_400Regular,
+    AtkinsonHyperlegible_700Bold,
   });
 
   useEffect(() => {

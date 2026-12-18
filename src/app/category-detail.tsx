@@ -218,6 +218,7 @@ const styles = StyleSheet.create({
   },
   itemAmount: {
     fontFamily: FONT_FAMILY.firaCodeBold,
+    fontVariant: ['tabular-nums'],
   },
   deleteButton: {
     flexDirection: 'row',
