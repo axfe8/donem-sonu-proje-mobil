@@ -62,11 +62,17 @@ export function useVoiceRecorder() {
     }
   };
 
-  // Ses kaydini durdurur ve Gemini API'ye gonderilecek base64 verisini dondurur.
+  // Ses kaydini durdurur, telefonu hoparlor moduna dondurur ve Gemini icin base64 verisini dondurur.
   const stopRecording = async (): Promise<RecordedAudioPayload | null> => {
     try {
       await recorder.stop();
       setIsRecording(false);
+
+      // Kayit biter bitmez mikrofon/ahize modundan cikip hoparlor cikisina doner.
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+      });
 
       const uri = recorder.uri;
       if (!uri) {

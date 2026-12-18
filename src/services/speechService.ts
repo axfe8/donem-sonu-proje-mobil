@@ -1,6 +1,7 @@
-// Asistan yanitlarini insan sesine yakin Turkce sesle okuyan (TTS) servis.
-// Birincil: Gemini Noral TTS (gemini-2.5-flash-preview-tts) + expo-audio oynatici.
-// Yedek: Cihaz ici en kaliteli Turkce expo-speech sesi (internet yoksa veya API hata verirse).
+// Hibrit Turkce Sesli Okuma (TTS) servisi:
+// 1. Kisa sistem bildirimleri icin gecikmesiz (0 ms) iyilestirilmis cihaz ici expo-speech (speakTurkishInstant).
+// 2. Asistan sohbet yanitlari ve "Sesli Dinle" icin Gemini Noral TTS + onbellek + 4 sn zaman asimi (speakTurkish).
+// Gemini TTS hazirlanirken ekran degistirmeyi engellemek icin yuklenme durumu aboneligi sunar.
 
 import { AudioPlayer, createAudioPlayer, setAudioModeAsync } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
@@ -10,11 +11,36 @@ import { Platform } from 'react-native';
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 const DEFAULT_TTS_MODEL = 'gemini-2.5-flash-preview-tts';
 const DEFAULT_VOICE_NAME = 'Kore';
+const GEMINI_TTS_TIMEOUT_MS = 4000; // 4 saniye icinde yanit gelmezse yerel sese gecer
 
-// Aktif oynatici ve istek sayaci (ust uste ses binmesini engeller).
+// Aktif oynatici, istek sayaci ve ayni metinler icin dosya onbellegi.
 let activePlayer: AudioPlayer | null = null;
 let activeRequestId = 0;
 let cachedBestTurkishVoiceId: string | null | undefined;
+const audioUriCache = new Map<string, string>();
+
+// TTS hazirlanma durumunu dinleyen arayuz aboneleri (ekran kilidi icin).
+type TtsLoadingListener = (isLoading: boolean) => void;
+const loadingListeners = new Set<TtsLoadingListener>();
+let isTtsPreparing = false;
+
+// TTS hazirlanma durumunu gunceller ve tum dinleyicilere bildirir.
+function setTtsPreparing(nextState: boolean): void {
+  if (isTtsPreparing === nextState) {
+    return;
+  }
+  isTtsPreparing = nextState;
+  loadingListeners.forEach((listener) => listener(nextState));
+}
+
+// Bilesenlerin Gemini TTS hazirlanma durumunu dinlemesini saglar.
+export function subscribeTtsLoading(listener: TtsLoadingListener): () => void {
+  loadingListeners.add(listener);
+  listener(isTtsPreparing);
+  return () => {
+    loadingListeners.delete(listener);
+  };
+}
 
 // Base64 metnini React Native uyumlu saf JavaScript ile Uint8Array dizisine cevirir.
 function base64ToUint8Array(base64: string): Uint8Array {
@@ -50,7 +76,6 @@ function wrapPcmAsWav(pcmBytes: Uint8Array, sampleRate = 24000): Uint8Array {
   const wav = new Uint8Array(44 + dataSize);
   const view = new DataView(wav.buffer);
 
-  // RIFF / WAVE dosya imzalari
   const writeAscii = (offset: number, text: string) => {
     for (let i = 0; i < text.length; i++) {
       wav[offset + i] = text.charCodeAt(i);
@@ -61,8 +86,8 @@ function wrapPcmAsWav(pcmBytes: Uint8Array, sampleRate = 24000): Uint8Array {
   view.setUint32(4, 36 + dataSize, true);
   writeAscii(8, 'WAVE');
   writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM alt blok boyutu
-  view.setUint16(20, 1, true); // PCM formati
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, byteRate, true);
@@ -75,7 +100,7 @@ function wrapPcmAsWav(pcmBytes: Uint8Array, sampleRate = 24000): Uint8Array {
   return wav;
 }
 
-// Gemini TTS API'den noral Turkce ses (WAV baytlari) uretir.
+// Gemini TTS API'den 4 saniye zaman asimi ile noral Turkce WAV verisi alir.
 async function fetchGeminiTtsWav(text: string): Promise<Uint8Array> {
   const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim();
   const model = process.env.EXPO_PUBLIC_GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL;
@@ -84,47 +109,54 @@ async function fetchGeminiTtsWav(text: string): Promise<Uint8Array> {
     throw new Error('Gemini API anahtarı bulunamadı.');
   }
 
-  const url = `${GEMINI_API_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [
-            {
-              // Yasli kullanicilar icin sakin, sicak ve tane tane Turkce okuma yonergesi
-              text: `Aşağıdaki Türkçe metni sıcak, sakin ve tane tane bir insan sesiyle oku:\n${text}`,
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: DEFAULT_VOICE_NAME,
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), GEMINI_TTS_TIMEOUT_MS);
+
+  try {
+    const url = `${GEMINI_API_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: `Aşağıdaki Türkçe metni sıcak, sakin ve tane tane bir insan sesiyle oku:\n${text}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: DEFAULT_VOICE_NAME,
+              },
             },
           },
         },
-      },
-    }),
-  });
+      }),
+    });
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data?.error?.message || 'Gemini TTS yanıt vermedi.');
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data?.error?.message || 'Gemini TTS yanıt vermedi.');
+    }
+
+    const base64Audio: string | undefined =
+      data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      throw new Error('Ses verisi alınamadı.');
+    }
+
+    const pcmBytes = base64ToUint8Array(base64Audio);
+    return wrapPcmAsWav(pcmBytes, 24000);
+  } finally {
+    clearTimeout(timeoutHandle);
   }
-
-  const base64Audio: string | undefined =
-    data?.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-  if (!base64Audio) {
-    throw new Error('Ses verisi alınamadı.');
-  }
-
-  const pcmBytes = base64ToUint8Array(base64Audio);
-  return wrapPcmAsWav(pcmBytes, 24000);
 }
 
 // Telefondaki yerel sesler arasindan en yuksek kaliteli Turkce sesi secer (Enhanced/Network oncelikli).
@@ -144,7 +176,6 @@ async function getBestLocalTurkishVoice(): Promise<string | undefined> {
       return undefined;
     }
 
-    // Kalite siralamasi: Enhanced > Network/Neural > standart tr-TR sesi.
     const best =
       turkishVoices.find((v) => v.quality === Speech.VoiceQuality.Enhanced) ||
       turkishVoices.find((v) => v.identifier.toLowerCase().includes('network')) ||
@@ -158,8 +189,15 @@ async function getBestLocalTurkishVoice(): Promise<string | undefined> {
   }
 }
 
-// Yedek mekanizma: Cihaz ici iyilestirilmis expo-speech ile metni okur.
-async function speakWithLocalFallback(text: string, requestId: number): Promise<void> {
+// Cihaz ici iyilestirilmis expo-speech ile metni hoparlorden okur.
+async function playLocalSpeech(text: string, requestId: number): Promise<void> {
+  if (Platform.OS !== 'web') {
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+    }).catch(() => {});
+  }
+
   const bestVoiceId = await getBestLocalTurkishVoice();
   if (requestId !== activeRequestId) {
     return;
@@ -169,7 +207,7 @@ async function speakWithLocalFallback(text: string, requestId: number): Promise<
   Speech.speak(text, {
     language: 'tr-TR',
     voice: bestVoiceId,
-    rate: 0.94, // Yasli kullanicilar icin sakin ve anlasilir hiz
+    rate: 0.94,
     pitch: 1.0,
   });
 }
@@ -187,14 +225,79 @@ function releaseActivePlayer(): void {
   }
 }
 
-// Devam eden tum sesli okumalari (hem Gemini TTS hem yerel expo-speech) durdurur.
+// Kaynak dosyasi gercekten yuklendikten (isLoaded) sonra sesi baslatir; yaris durumunu onler.
+function playAudioUriSafely(uri: string, requestId: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const player = createAudioPlayer({ uri });
+    activePlayer = player;
+
+    let started = false;
+    let settled = false;
+
+    const cleanupSubscription = () => {
+      try {
+        subscription.remove();
+      } catch {
+        // Abonelik zaten temizlendiyse yoksayilir.
+      }
+    };
+
+    // Oynatici 1.5 saniye icinde yuklenmezse yedek sese gecilmesi icin hata dondurur.
+    const loadTimeout = setTimeout(() => {
+      if (!settled && !started) {
+        settled = true;
+        cleanupSubscription();
+        reject(new Error('Ses dosyası zamanında yüklenemedi.'));
+      }
+    }, 1500);
+
+    const startPlayback = () => {
+      if (started || requestId !== activeRequestId) {
+        return;
+      }
+      started = true;
+      settled = true;
+      clearTimeout(loadTimeout);
+      cleanupSubscription();
+      player.volume = 1.0;
+      player.play();
+      resolve();
+    };
+
+    const subscription = player.addListener('playbackStatusUpdate', (status) => {
+      if (status.isLoaded && !started) {
+        startPlayback();
+      }
+    });
+
+    // Eger dosya olusturuldugu anda zaten yuklendiyse hemen oynatir.
+    if (player.isLoaded) {
+      startPlayback();
+    }
+  });
+}
+
+// Devam eden tum sesli okumalari (Gemini TTS ve yerel expo-speech) durdurur.
 export function stopSpeaking(): void {
   activeRequestId += 1;
+  setTtsPreparing(false);
   releaseActivePlayer();
   Speech.stop();
 }
 
-// Verilen Turkce metni once Gemini Noral TTS ile okumayi dener, basarisiz olursa yerel sese gecer.
+// Kisa sistem bildirimleri icin gecikmesiz (0 ms) iyilestirilmis yerel Turkce okuma.
+export function speakTurkishInstant(text: string): void {
+  const cleanText = text.trim();
+  if (!cleanText) {
+    return;
+  }
+
+  stopSpeaking();
+  const requestId = activeRequestId;
+  void playLocalSpeech(cleanText, requestId);
+}
+
+// Asistan yanitlari icin Gemini Noral TTS (+ onbellek + 4 sn zaman asimi + yedek expo-speech).
 export function speakTurkish(text: string): void {
   const cleanText = text.trim();
   if (!cleanText) {
@@ -206,41 +309,52 @@ export function speakTurkish(text: string): void {
 
   (async () => {
     try {
-      const wavBytes = await fetchGeminiTtsWav(cleanText);
+      // Ayni metin daha once uretildiyse ag istegi atmadan aninda onbellekten oynatir.
+      let playableUri = audioUriCache.get(cleanText);
+
+      if (!playableUri) {
+        // Gemini TTS beklenirken kullanicinin ekran degistirmesini engellemek icin kilidi acar.
+        setTtsPreparing(true);
+        const wavBytes = await fetchGeminiTtsWav(cleanText);
+
+        if (requestId !== activeRequestId) {
+          return;
+        }
+
+        if (Platform.OS === 'web') {
+          const blob = new Blob([wavBytes.slice().buffer], { type: 'audio/wav' });
+          playableUri = URL.createObjectURL(blob);
+        } else {
+          const ttsFile = new File(Paths.cache, `akrep-tts-${Date.now()}-${requestId}.wav`);
+          ttsFile.write(wavBytes);
+          playableUri = ttsFile.uri;
+        }
+
+        audioUriCache.set(cleanText, playableUri);
+      }
+
+      if (Platform.OS !== 'web') {
+        await setAudioModeAsync({
+          allowsRecording: false,
+          playsInSilentMode: true,
+        });
+      }
+
       if (requestId !== activeRequestId) {
         return;
       }
 
-      if (Platform.OS === 'web') {
-        const blob = new Blob([wavBytes.slice().buffer], { type: 'audio/wav' });
-        const objectUrl = URL.createObjectURL(blob);
-        const player = createAudioPlayer(objectUrl);
-        activePlayer = player;
-        player.play();
-        return;
-      }
-
-      // Kayit modundan cikarak hoparlor cikisini etkinlestirir.
-      await setAudioModeAsync({
-        allowsRecording: false,
-        playsInSilentMode: true,
-      });
-
-      // WAV dosyasini onbellege yazip expo-audio ile oynatir.
-      const ttsFile = new File(Paths.cache, `akrep-tts-${requestId}.wav`);
-      ttsFile.write(wavBytes);
-
-      if (requestId !== activeRequestId) {
-        return;
-      }
-
-      const player = createAudioPlayer(ttsFile.uri);
-      activePlayer = player;
-      player.play();
+      await playAudioUriSafely(playableUri, requestId);
     } catch {
-      // Internet yoksa veya Gemini TTS kotasi/hatasi olursa iyilestirilmis yerel sese duser.
+      // 4 sn zaman asimi, internet yoklugu veya oynatici hatasinda aninda yerel sese gecer.
       if (requestId === activeRequestId) {
-        await speakWithLocalFallback(cleanText, requestId);
+        releaseActivePlayer();
+        await playLocalSpeech(cleanText, requestId);
+      }
+    } finally {
+      // Cagri bittiginde (veya yedek sese gectiginde) ekran kilidini kaldirir.
+      if (requestId === activeRequestId) {
+        setTtsPreparing(false);
       }
     }
   })();
