@@ -140,8 +140,7 @@ export default function AssistantScreen() {
     // Mevcut bir borca odeme algilandiysa onay ekranina gonderir (belirsizse secim yaptirir).
     if (result.intent === 'debt_payment' && result.debtPayment) {
       if (openDebts.length === 0) {
-        const noDebtReply =
-          'Kayıtlı açık bir borcunuz görünmüyor. Önce borcunuzu ekleyebilir veya bunu normal harcama olarak kaydedebilirsiniz.';
+        const noDebtReply = `Kayıtlı bir borcunuz görünmüyor. Bu ${result.debtPayment.amount.toLocaleString('tr-TR')} TL ödemeyi ne için yaptınız? (Örneğin kira, fatura veya market mi?)`;
         await addChatMessage(uid, { role: 'user', text: result.transcript });
         await addChatMessage(uid, { role: 'assistant', text: noDebtReply });
         if (preferences.readAloud) {

@@ -164,7 +164,7 @@ function buildAnalysisPrompt(
 ): string {
   const allowedCategories = ALL_CATEGORIES.map((c) => `${c.id} (${c.label})`).join(', ');
   const historyText = recentHistory
-    .slice(-4)
+    .slice(-6)
     .map((m) => `${m.role === 'user' ? 'Kullanıcı' : 'Asistan'}: ${m.text}`)
     .join('\n');
 
@@ -211,16 +211,19 @@ Kullanıcının sesini (veya metnini) analiz et ve SADECE aşağıdaki yapıda g
 
 KURALLAR:
 1. YENİ BORÇ EKLEME: Kullanıcı yeni bir borcu olduğunu söylüyorsa ("30.000 TL kredi kartı borcum var", "Eczaneye 500 lira borç yazdım"), "intent": "debt_add" yap ve "debtAdd" nesnesini doldur.
-2. BORÇ ÖDEMESİ: Kullanıcı mevcut bir borcunun tamamını veya bir kısmını ödediğini söylüyorsa ("Kredi kartı borcumun 15.000 TL'sini ödedim", "15 binlik kredi kartımın 7.500 lirasını yatırdım"):
-   - "intent": "debt_payment" yap ve "debtPayment" nesnesini doldur.
-   - Yukarıdaki "Açık Borçlarım" listesine bak:
-     * Tek bir borç kesin eşleşiyorsa (ör. tek kredi kartı varsa veya kullanıcı "15 binlik" / "Ziraat" gibi ayırt edici bilgi verdiyse) "matchedDebtId" alanına o borcun ID'sini yaz ve "isAmbiguous": false yap.
-     * Benzer isimli 2 veya daha fazla açık borç varsa ve kullanıcı hangisini kastettiğini net söylemediyse (ör. iki ayrı "Kredi Kartı" borcu var ve sadece "Kredi kartı borcumun 7.500 TL'sini ödedim" dedi), TAHMİN ETME: "matchedDebtId": null ve "isAmbiguous": true yap.
-3. NORMAL GELİR / GİDER: Kullanıcı harcama veya gelir söylüyorsa ("Markete 450 lira verdim", "Emekli maaşım 18500 lira yattı"), "intent": "transaction" yap ve "transaction" nesnesini doldur.
+2. BORÇ ÖDEMESİ: "intent": "debt_payment" YALNIZCA şu iki şart BİRLİKTE sağlanıyorsa seçilir:
+   (a) Yukarıdaki "Açık Borçlarım" listesinde en az 1 açık borç varsa, VE
+   (b) Kullanıcı cümlede açıkça "borç / borcum / kredi kartı / taksit" ya da listedeki bir borç adını geçirdiyse (veya bir önceki asistan sorusuna cevap olarak borç adını söylediyse).
+   - Tek bir borç kesin eşleşiyorsa (ör. tek kredi kartı varsa veya kullanıcı "15 binlik" / "Ziraat" gibi ayırt edici bilgi verdiyse) "matchedDebtId" alanına o borcun ID'sini yaz ve "isAmbiguous": false yap.
+   - Benzer isimli 2 veya daha fazla açık borç varsa ve kullanıcı hangisini kastettiğini net söylemediyse TAHMİN ETME: "matchedDebtId": null ve "isAmbiguous": true yap.
+3. NORMAL GELİR / GİDER: Kullanıcı hem tutarı hem de ne için olduğunu açıkça söylüyorsa ("15.000 lira kira ödedim", "Markete 450 lira verdim", "Emekli maaşım 18500 lira yattı") VEYA bir önceki asistan sorusuna ("Bu 15.000 TL ödemeyi ne için yaptınız?") kısa cevap verdiyse ("Kira", "Elektrik faturası" gibi — tutarı sohbet geçmişinden birleştirerek) "intent": "transaction" yap ve "transaction" nesnesini doldur.
    - Harcamalarda categoryId: mutfak, faturalar, saglik, ulasim, ev, borc_odeme, diger.
    - Gelirlerde categoryId: emekli, maas, ek_gelir.
-4. SORU / ANALİZ: Kullanıcı harcama, geçmiş ay, tarihli kayıt veya kalan borç soruyorsa ("Ne kadar borcum kaldı?", "Kasım'da market ne tuttu?", "14 Ekim'de ne harcadım?"), "intent": "question" yap ve yukarıdaki gerçek rakamlarla "replyText" içine net yanıt yaz.
-5. Ses boşsa veya anlaşılmıyorsa "intent": "unclear" yap ve nazikçe tekrar söylemesini iste.
+4. KONUSU BELİRSİZ ÖDEME / HARCAMA: Kullanıcı sadece "15.000 lira ödedim", "500 lira verdim", "1.000 lira harcadım" gibi ne için harcadığını veya borç mu olduğunu HİÇ söylemeden tutar verirse tahmin yapma ve hemen kaydetme. "intent": "question" yap ve "replyText" içinde tek kısa, nazik soru sor:
+   - Açık borcu varsa: "Bu [tutar] TL ödemeyi kayıtlı borcunuz için mi, yoksa başka bir harcama (örneğin kira, fatura, market) için mi yaptınız?"
+   - Açık borcu yoksa: "Bu [tutar] TL ödemeyi ne için yaptınız? Örneğin kira, fatura veya market mi?"
+5. SORU / ANALİZ: Kullanıcı harcama, geçmiş ay, tarihli kayıt veya kalan borç soruyorsa ("Ne kadar borcum kaldı?", "Kasım'da market ne tuttu?", "14 Ekim'de ne harcadım?"), "intent": "question" yap ve yukarıdaki gerçek rakamlarla "replyText" içine net yanıt yaz.
+6. Ses boşsa veya anlaşılmıyorsa "intent": "unclear" yap ve nazikçe tekrar söylemesini iste.
 `.trim();
 }
 
