@@ -31,10 +31,12 @@ export default function CategoryDetailScreen() {
   const categoryLabel =
     params.categoryLabel || (isIncomeList ? 'Gelir Kayıtları' : 'Harcama Kayıtları');
 
-  // Gelir listesi acildiysa mevcut ayin tum gelirlerini, aksi halde secilen harcama bolumunu filtreler.
-  const categoryItems = summary.transactions.filter((tx) =>
-    isIncomeList ? tx.type === 'income' : tx.type === 'expense' && tx.categoryId === categoryId
-  );
+  // Secilen gelir veya harcama bolumune ait mevcut ay kayitlarini filtreler.
+  const categoryItems = summary.transactions.filter((tx) => {
+    const matchesType = isIncomeList ? tx.type === 'income' : tx.type === 'expense';
+    const matchesCategory = categoryId ? tx.categoryId === categoryId : true;
+    return matchesType && matchesCategory;
+  });
 
   // Tek bir harcama kaydini kullanici onayi ile siler.
   const handleDelete = (item: Transaction) => {

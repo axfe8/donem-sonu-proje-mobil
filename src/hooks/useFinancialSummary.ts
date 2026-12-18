@@ -14,19 +14,32 @@ export function useFinancialSummary(transactions: Transaction[]): MonthlySummary
 
     let totalIncome = 0;
     let totalExpense = 0;
-    const categoryMap = new Map<CategoryId, CategorySummary>();
+    const incomeMap = new Map<CategoryId, CategorySummary>();
+    const expenseMap = new Map<CategoryId, CategorySummary>();
 
     for (const tx of monthTransactions) {
       if (tx.type === 'income') {
         totalIncome += tx.amount;
+        const existingIncome = incomeMap.get(tx.categoryId);
+        if (existingIncome) {
+          existingIncome.totalAmount += tx.amount;
+          existingIncome.count += 1;
+        } else {
+          incomeMap.set(tx.categoryId, {
+            categoryId: tx.categoryId,
+            categoryLabel: tx.categoryLabel || getCategoryLabel(tx.categoryId),
+            totalAmount: tx.amount,
+            count: 1,
+          });
+        }
       } else {
         totalExpense += tx.amount;
-        const existing = categoryMap.get(tx.categoryId);
-        if (existing) {
-          existing.totalAmount += tx.amount;
-          existing.count += 1;
+        const existingExpense = expenseMap.get(tx.categoryId);
+        if (existingExpense) {
+          existingExpense.totalAmount += tx.amount;
+          existingExpense.count += 1;
         } else {
-          categoryMap.set(tx.categoryId, {
+          expenseMap.set(tx.categoryId, {
             categoryId: tx.categoryId,
             categoryLabel: tx.categoryLabel || getCategoryLabel(tx.categoryId),
             totalAmount: tx.amount,
@@ -36,8 +49,11 @@ export function useFinancialSummary(transactions: Transaction[]): MonthlySummary
       }
     }
 
-    // Harcama kategorilerini en yuksek tutardan en dusuge siralar.
-    const categoryBreakdown = Array.from(categoryMap.values()).sort(
+    // Gelir ve harcama kategorilerini en yuksek tutardan en dusuge siralar.
+    const incomeBreakdown = Array.from(incomeMap.values()).sort(
+      (a, b) => b.totalAmount - a.totalAmount
+    );
+    const categoryBreakdown = Array.from(expenseMap.values()).sort(
       (a, b) => b.totalAmount - a.totalAmount
     );
 
@@ -48,6 +64,7 @@ export function useFinancialSummary(transactions: Transaction[]): MonthlySummary
       totalIncome,
       totalExpense,
       remaining: totalIncome - totalExpense,
+      incomeBreakdown,
       categoryBreakdown,
       transactions: monthTransactions,
     };

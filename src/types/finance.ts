@@ -99,6 +99,7 @@ export interface MonthlySummary {
   totalIncome: number;
   totalExpense: number;
   remaining: number;
+  incomeBreakdown: CategorySummary[];
   categoryBreakdown: CategorySummary[];
   transactions: Transaction[];
 }
