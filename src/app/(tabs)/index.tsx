@@ -138,7 +138,13 @@ export default function AssistantScreen() {
 
     try {
       setIsProcessing(true);
-      const result = await analyzeVoiceInput(audio.base64, audio.mimeType, summary, messages);
+      const result = await analyzeVoiceInput(
+        audio.base64,
+        audio.mimeType,
+        summary,
+        transactions,
+        messages
+      );
       await handleAnalysisResult(result, 'voice');
     } catch (err) {
       const msg =
@@ -162,7 +168,7 @@ export default function AssistantScreen() {
 
     try {
       setIsProcessing(true);
-      const result = await analyzeTextInput(clean, summary, messages);
+      const result = await analyzeTextInput(clean, summary, transactions, messages);
       await handleAnalysisResult(result, 'manual');
     } catch (err) {
       const msg =

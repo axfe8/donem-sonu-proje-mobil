@@ -7,8 +7,9 @@ import {
   ChatMessage,
   GeminiAnalysisResult,
   MonthlySummary,
+  Transaction,
 } from '@/types/finance';
-import { formatCurrency, getTodayIsoDate } from '@/utils/formatters';
+import { formatCurrency, formatTurkishDate, getTodayIsoDate } from '@/utils/formatters';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -23,8 +24,86 @@ function getGeminiConfig(): { apiKey: string; model: string } {
   return { apiKey, model };
 }
 
-// Kullanicinin bu ayki gercek finansal verilerini modele kisa bir ozet metin olarak hazirlar.
-function buildFinancialContextText(summary: MonthlySummary): string {
+const TURKISH_MONTH_NAMES = [
+  'Ocak',
+  'Şubat',
+  'Mart',
+  'Nisan',
+  'Mayıs',
+  'Haziran',
+  'Temmuz',
+  'Ağustos',
+  'Eylül',
+  'Ekim',
+  'Kasım',
+  'Aralık',
+];
+
+// YYYY-MM anahtarini "Kasım 2026" seklinde okunabilir Turkce ay adina cevirir.
+function formatMonthKeyLabel(monthKey: string): string {
+  const [year, month] = monthKey.split('-');
+  const monthName = TURKISH_MONTH_NAMES[Number(month) - 1];
+  return monthName ? `${monthName} ${year}` : monthKey;
+}
+
+// Son 12 aya ait aylik gelir/gider/kategori ozetlerini hesaplayip metin haline getirir.
+function buildLast12MonthsSummary(allTransactions: Transaction[]): string {
+  const cutoffDate = new Date();
+  cutoffDate.setMonth(cutoffDate.getMonth() - 11);
+  const cutoffKey = `${cutoffDate.getFullYear()}-${String(cutoffDate.getMonth() + 1).padStart(2, '0')}`;
+
+  const monthMap = new Map<
+    string,
+    { income: number; expense: number; categories: Map<string, number> }
+  >();
+
+  for (const tx of allTransactions) {
+    const monthKey = tx.date.slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(monthKey) || monthKey < cutoffKey) {
+      continue;
+    }
+
+    const bucket = monthMap.get(monthKey) || {
+      income: 0,
+      expense: 0,
+      categories: new Map<string, number>(),
+    };
+
+    if (tx.type === 'income') {
+      bucket.income += tx.amount;
+    } else {
+      bucket.expense += tx.amount;
+      const prev = bucket.categories.get(tx.categoryLabel) || 0;
+      bucket.categories.set(tx.categoryLabel, prev + tx.amount);
+    }
+
+    monthMap.set(monthKey, bucket);
+  }
+
+  const sortedMonths = Array.from(monthMap.entries()).sort((a, b) =>
+    b[0].localeCompare(a[0])
+  );
+
+  if (sortedMonths.length === 0) {
+    return '- Geçmiş aylara ait kayıt yok.';
+  }
+
+  return sortedMonths
+    .map(([monthKey, data]) => {
+      const catSummary = Array.from(data.categories.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([label, total]) => `${label}: ${formatCurrency(total)}`)
+        .join(', ');
+      return `- ${formatMonthKeyLabel(monthKey)}: Gelir ${formatCurrency(data.income)}, Gider ${formatCurrency(data.expense)}, Kalan ${formatCurrency(data.income - data.expense)}${catSummary ? ` | Harcamalar: ${catSummary}` : ''}`;
+    })
+    .join('\n');
+}
+
+// Kullanicinin gercek finansal verilerini (mevcut ay + son 12 ay ozetleri + tarihli tekil kayitlar) hazirlar.
+function buildFinancialContextText(
+  summary: MonthlySummary,
+  allTransactions: Transaction[]
+): string {
   const categoryLines =
     summary.categoryBreakdown.length > 0
       ? summary.categoryBreakdown
@@ -35,32 +114,39 @@ function buildFinancialContextText(summary: MonthlySummary): string {
           .join('\n')
       : '- Henüz harcama kaydı yok.';
 
-  const recentLines =
-    summary.transactions.slice(0, 8).length > 0
-      ? summary.transactions
-          .slice(0, 8)
+  // Tarihli tekil sorulari ("14 Ekim'de markete ne kadar harcadim?") yanitlamak icin son 150 kayit.
+  const detailedLines =
+    allTransactions.slice(0, 150).length > 0
+      ? allTransactions
+          .slice(0, 150)
           .map(
             (tx) =>
-              `- ${tx.date} | ${tx.type === 'income' ? 'Gelir' : 'Harcama'} | ${tx.title} (${tx.categoryLabel}): ${formatCurrency(tx.amount)}`
+              `- ${formatTurkishDate(tx.date)} (${tx.date}) | ${tx.type === 'income' ? 'Gelir' : 'Harcama'} | ${tx.categoryLabel} | ${tx.title}: ${formatCurrency(tx.amount)}`
           )
           .join('\n')
       : '- Henüz kayıt yok.';
 
   return [
-    `Bugünün tarihi: ${getTodayIsoDate()}`,
-    `Dönem: ${summary.monthLabel} (${summary.rangeLabel})`,
-    `Toplam Gelir: ${formatCurrency(summary.totalIncome)}`,
-    `Toplam Gider: ${formatCurrency(summary.totalExpense)}`,
-    `Kalan Para: ${formatCurrency(summary.remaining)}`,
-    'Bölümlere Göre Harcamalar:',
+    `Bugünün tarihi: ${formatTurkishDate(getTodayIsoDate())} (${getTodayIsoDate()})`,
+    `İçinde Bulunulan Dönem: ${summary.monthLabel} (${summary.rangeLabel})`,
+    `Bu Ay Toplam Gelir: ${formatCurrency(summary.totalIncome)}`,
+    `Bu Ay Toplam Gider: ${formatCurrency(summary.totalExpense)}`,
+    `Bu Ay Kalan Para: ${formatCurrency(summary.remaining)}`,
+    'Bu Ay Bölümlere Göre Harcamalar:',
     categoryLines,
-    'Son Kayıtlar:',
-    recentLines,
+    'Son 12 Ayın Aylık Özetleri (karşılaştırma ve geçmiş ay soruları için):',
+    buildLast12MonthsSummary(allTransactions),
+    'Tarihli İşlem Geçmişi (belirli bir gün veya işlem sorulursa buradan bak):',
+    detailedLines,
   ].join('\n');
 }
 
 // Gemini'ye verilecek ortak sistem talimatini olusturur.
-function buildAnalysisPrompt(summary: MonthlySummary, recentHistory: ChatMessage[]): string {
+function buildAnalysisPrompt(
+  summary: MonthlySummary,
+  allTransactions: Transaction[],
+  recentHistory: ChatMessage[]
+): string {
   const allowedCategories = ALL_CATEGORIES.map((c) => `${c.id} (${c.label})`).join(', ');
   const historyText = recentHistory
     .slice(-4)
@@ -72,8 +158,8 @@ Sen "Akrep" mobil uygulamasının sabırlı, saygılı ve sade Türkçe konuşan
 Kullanıcılar çoğunlukla yaşlı veya teknolojiye uzak kişiler olabilir. Yöresel şive, yavaş konuşma, duraklama veya günlük para ifadeleri ("verdim", "ödedim", "aldım", "yattı", "harcadım", "maaşım geldi") kullanabilirler.
 Teknik kelimeler asla kullanma. Kısa, sıcak ve anlaşılır "Siz" diliyle yanıt ver.
 
-KULLANICININ GÜNCEL FİNANSAL DURUMU:
-${buildFinancialContextText(summary)}
+KULLANICININ GÜNCEL VE GEÇMİŞ FİNANSAL VERİLERİ:
+${buildFinancialContextText(summary, allTransactions)}
 
 SON SOHBET GEÇMİŞİ:
 ${historyText || 'Yok'}
@@ -216,9 +302,10 @@ export async function analyzeVoiceInput(
   audioBase64: string,
   mimeType: string,
   summary: MonthlySummary,
+  allTransactions: Transaction[],
   recentHistory: ChatMessage[]
 ): Promise<GeminiAnalysisResult> {
-  const prompt = buildAnalysisPrompt(summary, recentHistory);
+  const prompt = buildAnalysisPrompt(summary, allTransactions, recentHistory);
   const rawResponse = await callGeminiApi(
     [
       {
@@ -239,9 +326,10 @@ export async function analyzeVoiceInput(
 export async function analyzeTextInput(
   userText: string,
   summary: MonthlySummary,
+  allTransactions: Transaction[],
   recentHistory: ChatMessage[]
 ): Promise<GeminiAnalysisResult> {
-  const prompt = `${buildAnalysisPrompt(summary, recentHistory)}\n\nKULLANICI MESAJI:\n"${userText}"`;
+  const prompt = `${buildAnalysisPrompt(summary, allTransactions, recentHistory)}\n\nKULLANICI MESAJI:\n"${userText}"`;
   const rawResponse = await callGeminiApi([{ text: prompt }], true);
 
   return parseAnalysisJson(rawResponse, userText);
@@ -257,7 +345,7 @@ export async function generateMonthlyInsight(summary: MonthlySummary): Promise<s
 Aşağıdaki aylık bütçe verilerine bakarak kullanıcıya EN FAZLA 2 kısa cümlelik, sade ve sıcak Türkçe bir özet yaz.
 Teknik terim kullanma. Rakamları anlaşılır biçimde yorumla.
 
-${buildFinancialContextText(summary)}
+${buildFinancialContextText(summary, summary.transactions)}
 `.trim();
 
   return callGeminiApi([{ text: prompt }], false);
