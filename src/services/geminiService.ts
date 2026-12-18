@@ -1,11 +1,12 @@
 // Google Gemini API ile ses anlama, harcama/gelir ayristirma ve finansal sohbet servisi.
 // Varsayilan model .env dosyasindaki EXPO_PUBLIC_GEMINI_MODEL degerinden (gemini-3.5-flash-lite) okunur.
 
-import { ALL_CATEGORIES } from '@/constants/categories';
+import { ALL_CATEGORIES, DEBT_CATEGORIES } from '@/constants/categories';
 import {
   CategoryId,
   ChatMessage,
   Debt,
+  DebtCategoryId,
   GeminiAnalysisResult,
   MonthlySummary,
   Transaction,
@@ -121,7 +122,7 @@ function buildFinancialContextText(
       ? openDebts
           .map(
             (d) =>
-              `- [ID: ${d.id}] ${d.title} | Kalan: ${formatCurrency(d.remainingAmount)} | Başlangıç: ${formatCurrency(d.totalAmount)} (${formatTurkishDate(d.date)})`
+              `- [ID: ${d.id}] ${d.title} (${d.categoryLabel}) | Kalan: ${formatCurrency(d.remainingAmount)} | Başlangıç: ${formatCurrency(d.totalAmount)} | Son Ödeme: ${d.dueDate ? formatTurkishDate(d.dueDate) : 'Belirtilmedi'}`
           )
           .join('\n')
       : '- Açık borç kaydı yok.';
@@ -163,6 +164,7 @@ function buildAnalysisPrompt(
   recentHistory: ChatMessage[]
 ): string {
   const allowedCategories = ALL_CATEGORIES.map((c) => `${c.id} (${c.label})`).join(', ');
+  const allowedDebtCategories = DEBT_CATEGORIES.map((c) => `${c.id} (${c.label})`).join(', ');
   const historyText = recentHistory
     .slice(-6)
     .map((m) => `${m.role === 'user' ? 'Kullanıcı' : 'Asistan'}: ${m.text}`)
@@ -179,8 +181,11 @@ ${buildFinancialContextText(summary, allTransactions, openDebts)}
 SON SOHBET GEÇMİŞİ:
 ${historyText || 'Yok'}
 
-GEÇERLİ KATEGORİ KİMLİKLERİ (categoryId):
+GEÇERLİ HARCAMA/GELİR KATEGORİLERİ (categoryId):
 ${allowedCategories}
+
+GEÇERLİ BORÇ KATEGORİLERİ (debtAdd.categoryId):
+${allowedDebtCategories}
 
 GÖREVİN:
 Kullanıcının sesini (veya metnini) analiz et ve SADECE aşağıdaki yapıda geçerli bir JSON döndür:
@@ -196,7 +201,9 @@ Kullanıcının sesini (veya metnini) analiz et ve SADECE aşağıdaki yapıda g
   },
   "debtAdd": {
     "title": "Borç adı (örnek: Kredi Kartı, Ziraat Kredi Kartı, Bakkal Borcu)",
+    "categoryId": "kredi_karti",
     "amount": 30000,
+    "dueDate": "2026-12-25",
     "date": "${getTodayIsoDate()}"
   },
   "debtPayment": {
@@ -210,7 +217,9 @@ Kullanıcının sesini (veya metnini) analiz et ve SADECE aşağıdaki yapıda g
 }
 
 KURALLAR:
-1. YENİ BORÇ EKLEME: Kullanıcı yeni bir borcu olduğunu söylüyorsa ("30.000 TL kredi kartı borcum var", "Eczaneye 500 lira borç yazdım"), "intent": "debt_add" yap ve "debtAdd" nesnesini doldur.
+1. YENİ BORÇ EKLEME (SON ÖDEME TARİHİ ZORUNLU):
+   - Kullanıcı yeni bir borcu olduğunu söylüyorsa ("15.000 TL kredi kartı borcum var") ancak SON ÖDEME TARİHİNİ söylemediyse, hemen "debt_add" YAPMA! Bunun yerine "intent": "question" yap ve "replyText" içinde nazikçe son ödeme tarihini sor (örnek: "15.000 TL kredi kartı borcunuzu not ediyorum. Bu borcun son ödeme tarihi nedir? Örneğin 25 Aralık veya 15 Ocak gibi söyleyebilirsiniz.").
+   - Kullanıcı son ödeme tarihini ilk cümlede söylediyse VEYA senin soruna cevap olarak sonraki mesajda söylediyse ("25 Aralık", "ayın 15'i", "10 Ocak" gibi — tutar ve borç adını sohbet geçmişinden birleştirerek), "intent": "debt_add" yap ve "debtAdd" nesnesini eksiksiz doldur (categoryId: kredi_karti, banka_kredi, fatura_taksit, kisi_borcu, diger_borc; dueDate: YYYY-MM-DD biçiminde).
 2. BORÇ ÖDEMESİ: "intent": "debt_payment" YALNIZCA şu iki şart BİRLİKTE sağlanıyorsa seçilir:
    (a) Yukarıdaki "Açık Borçlarım" listesinde en az 1 açık borç varsa, VE
    (b) Kullanıcı cümlede açıkça "borç / borcum / kredi kartı / taksit" ya da listedeki bir borç adını geçirdiyse (veya bir önceki asistan sorusuna cevap olarak borç adını söylediyse).
@@ -222,7 +231,7 @@ KURALLAR:
 4. KONUSU BELİRSİZ ÖDEME / HARCAMA: Kullanıcı sadece "15.000 lira ödedim", "500 lira verdim", "1.000 lira harcadım" gibi ne için harcadığını veya borç mu olduğunu HİÇ söylemeden tutar verirse tahmin yapma ve hemen kaydetme. "intent": "question" yap ve "replyText" içinde tek kısa, nazik soru sor:
    - Açık borcu varsa: "Bu [tutar] TL ödemeyi kayıtlı borcunuz için mi, yoksa başka bir harcama (örneğin kira, fatura, market) için mi yaptınız?"
    - Açık borcu yoksa: "Bu [tutar] TL ödemeyi ne için yaptınız? Örneğin kira, fatura veya market mi?"
-5. SORU / ANALİZ: Kullanıcı harcama, geçmiş ay, tarihli kayıt veya kalan borç soruyorsa ("Ne kadar borcum kaldı?", "Kasım'da market ne tuttu?", "14 Ekim'de ne harcadım?"), "intent": "question" yap ve yukarıdaki gerçek rakamlarla "replyText" içine net yanıt yaz.
+5. SORU / ANALİZ: Kullanıcı harcama, geçmiş ay, tarihli kayıt, kalan borç veya borç son ödeme tarihi soruyorsa ("Ne kadar borcum kaldı?", "Borçlarımın son ödeme tarihi ne zaman?", "Kasım'da market ne tuttu?"), "intent": "question" yap ve yukarıdaki gerçek rakamlarla "replyText" içine net yanıt yaz.
 6. Ses boşsa veya anlaşılmıyorsa "intent": "unclear" yap ve nazikçe tekrar söylemesini iste.
 `.trim();
 }
@@ -234,6 +243,15 @@ function sanitizeCategoryId(raw: string | undefined, type: 'income' | 'expense')
     return raw as CategoryId;
   }
   return type === 'income' ? 'ek_gelir' : 'diger';
+}
+
+// Gemini'nin dondurdugu borc kategori kimligini guvenli sekilde dogrular.
+function sanitizeDebtCategoryId(raw: string | undefined): DebtCategoryId {
+  const validIds = DEBT_CATEGORIES.map((c) => c.id);
+  if (raw && validIds.includes(raw as DebtCategoryId)) {
+    return raw as DebtCategoryId;
+  }
+  return 'diger_borc';
 }
 
 // Gemini REST API'ye ortak POST istegi atan yardimci fonksiyon.
@@ -332,21 +350,35 @@ function parseAnalysisJson(rawText: string, fallbackTranscript: string): GeminiA
     }
   } else if (intent === 'debt_add' && parsed.debtAdd) {
     const amount = Number(parsed.debtAdd.amount);
-    if (Number.isFinite(amount) && amount > 0) {
+    const hasValidDueDate =
+      typeof parsed.debtAdd.dueDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(parsed.debtAdd.dueDate);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      result.intent = 'unclear';
+      result.replyText = 'Borç tutarını net duyamadım. Lütfen tekrar söyler misiniz?';
+    } else if (!hasValidDueDate) {
+      // Model son odeme tarihini doldurmadiysa guvenlik agi olarak kullanicidan ister.
+      const debtTitle =
+        typeof parsed.debtAdd.title === 'string' && parsed.debtAdd.title.trim()
+          ? parsed.debtAdd.title.trim()
+          : 'Borç';
+      result.intent = 'question';
+      result.replyText = `${formatCurrency(amount)} tutarındaki ${debtTitle} borcunuzun son ödeme tarihi nedir? (Örneğin 25 Aralık veya 15 Ocak diyebilirsiniz.)`;
+    } else {
       result.debtAdd = {
         title:
           typeof parsed.debtAdd.title === 'string' && parsed.debtAdd.title.trim()
             ? parsed.debtAdd.title.trim()
             : 'Borç',
+        categoryId: sanitizeDebtCategoryId(parsed.debtAdd.categoryId),
         amount,
+        dueDate: parsed.debtAdd.dueDate,
         date:
           typeof parsed.debtAdd.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.debtAdd.date)
             ? parsed.debtAdd.date
             : getTodayIsoDate(),
       };
-    } else {
-      result.intent = 'unclear';
-      result.replyText = 'Borç tutarını net duyamadım. Lütfen tekrar söyler misiniz?';
     }
   } else if (intent === 'debt_payment' && parsed.debtPayment) {
     const amount = Number(parsed.debtPayment.amount);

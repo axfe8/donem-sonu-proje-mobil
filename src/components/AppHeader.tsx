@@ -59,12 +59,13 @@ export function AppHeader({ title, mode = 'root', onBackPress }: AppHeaderProps)
         </Pressable>
 
         <Text
-          numberOfLines={1}
+          numberOfLines={2}
           style={[
             styles.title,
             {
               color: colors.onSurface,
-              fontSize: scaledSize(20, preferences.largeText),
+              fontSize: scaledSize(19, preferences.largeText),
+              lineHeight: scaledSize(24, preferences.largeText),
             },
           ]}>
           {title}
@@ -82,12 +83,13 @@ export function AppHeader({ title, mode = 'root', onBackPress }: AppHeaderProps)
           accessibilityLabel="Akrep logosu"
         />
         <Text
-          numberOfLines={1}
+          numberOfLines={2}
           style={[
             styles.title,
             {
               color: colors.onSurface,
-              fontSize: scaledSize(20, preferences.largeText),
+              fontSize: scaledSize(19, preferences.largeText),
+              lineHeight: scaledSize(24, preferences.largeText),
             },
           ]}>
           {title}

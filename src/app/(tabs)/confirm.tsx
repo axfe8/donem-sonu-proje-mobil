@@ -18,9 +18,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from '@/components/AppHeader';
 import { TactileButton } from '@/components/TactileButton';
 import {
+  DEBT_CATEGORIES,
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
   getCategoryLabel,
+  getDebtCategoryLabel,
 } from '@/constants/categories';
 import { RADIUS, SPACING } from '@/constants/colors';
 import { FONT_FAMILY, scaledSize } from '@/constants/typography';
@@ -29,7 +31,7 @@ import { usePreferences } from '@/context/PreferencesContext';
 import { useDebts } from '@/hooks/useDebts';
 import { useTransactions } from '@/hooks/useTransactions';
 import { speakTurkish } from '@/services/speechService';
-import { CategoryId, TransactionType } from '@/types/finance';
+import { CategoryId, DebtCategoryId, TransactionType } from '@/types/finance';
 import {
   formatCurrency,
   formatTurkishDate,
@@ -49,6 +51,8 @@ export default function ConfirmTransactionScreen() {
   const [editAmountText, setEditAmountText] = useState('');
   const [editType, setEditType] = useState<TransactionType>('expense');
   const [editCategoryId, setEditCategoryId] = useState<CategoryId>('mutfak');
+  const [editDebtCategoryId, setEditDebtCategoryId] = useState<DebtCategoryId>('kredi_karti');
+  const [editDueDate, setEditDueDate] = useState('');
 
   // Borc odemesi ekraninda kullanicinin sectigi borc kimligi (null ise otomatik esleseni kullanir).
   const [pickedDebtId, setPickedDebtId] = useState<string | null>(null);
@@ -72,6 +76,8 @@ export default function ConfirmTransactionScreen() {
       } else if (pendingAction.kind === 'debt_add') {
         setEditTitle(pendingAction.title);
         setEditAmountText(String(pendingAction.amount));
+        setEditDebtCategoryId(pendingAction.categoryId);
+        setEditDueDate(pendingAction.dueDate);
       } else if (pendingAction.kind === 'debt_payment') {
         setEditAmountText(String(pendingAction.amount));
       }
@@ -138,10 +144,12 @@ export default function ConfirmTransactionScreen() {
         }
       }
 
-      // 2. Yeni borc ekleme kaydi
+      // 2. Yeni borc ekleme kaydi (kategori ve son odeme tarihi dahil)
       if (pendingAction.kind === 'debt_add') {
         const finalTitle = (isEditing ? editTitle : pendingAction.title).trim();
         const finalAmount = isEditing ? parseAmountInput(editAmountText) : pendingAction.amount;
+        const finalDebtCat = isEditing ? editDebtCategoryId : pendingAction.categoryId;
+        const finalDueDate = (isEditing ? editDueDate : pendingAction.dueDate).trim();
 
         if (!finalTitle) {
           Alert.alert('Eksik Bilgi', 'Lütfen borç için bir ad yazın.');
@@ -151,10 +159,17 @@ export default function ConfirmTransactionScreen() {
           Alert.alert('Eksik Bilgi', 'Lütfen sıfırdan büyük bir borç tutarı girin.');
           return;
         }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(finalDueDate)) {
+          Alert.alert('Eksik Bilgi', 'Son ödeme tarihi YYYY-AA-GG biçiminde olmalıdır (Örn: 2026-12-25).');
+          return;
+        }
 
         await createDebt({
           title: finalTitle,
+          categoryId: finalDebtCat,
+          categoryLabel: getDebtCategoryLabel(finalDebtCat),
           totalAmount: finalAmount,
+          dueDate: finalDueDate,
           date: pendingAction.date,
         });
 
@@ -686,7 +701,30 @@ export default function ConfirmTransactionScreen() {
                             fontSize: scaledSize(18, preferences.largeText),
                           },
                         ]}>
-                        Tarih:
+                        Son Ödeme:
+                      </Text>
+                      <Text
+                        style={[
+                          styles.detailValue,
+                          {
+                            color: colors.warning,
+                            fontFamily: FONT_FAMILY.openSansBold,
+                            fontSize: scaledSize(18, preferences.largeText),
+                          },
+                        ]}>
+                        {formatTurkishDate(pendingAction.dueDate)}
+                      </Text>
+                    </View>
+                    <View style={styles.detailRow}>
+                      <Text
+                        style={[
+                          styles.detailKey,
+                          {
+                            color: colors.onSurfaceVariant,
+                            fontSize: scaledSize(18, preferences.largeText),
+                          },
+                        ]}>
+                        Bölüm:
                       </Text>
                       <Text
                         style={[
@@ -696,7 +734,7 @@ export default function ConfirmTransactionScreen() {
                             fontSize: scaledSize(18, preferences.largeText),
                           },
                         ]}>
-                        {formatTurkishDate(pendingAction.date)}
+                        {pendingAction.categoryLabel}
                       </Text>
                     </View>
                   </View>
@@ -757,6 +795,59 @@ export default function ConfirmTransactionScreen() {
                         },
                       ]}
                     />
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.smallLabel, { color: colors.onSurfaceVariant }]}>
+                      Son Ödeme Tarihi (YYYY-AA-GG)
+                    </Text>
+                    <TextInput
+                      value={editDueDate}
+                      onChangeText={setEditDueDate}
+                      placeholder="2026-12-25"
+                      placeholderTextColor={colors.onSurfaceVariant}
+                      style={[
+                        styles.inputBox,
+                        {
+                          backgroundColor: colors.surfaceContainerLow,
+                          borderColor: colors.outline,
+                          color: colors.onSurface,
+                          fontSize: scaledSize(18, preferences.largeText),
+                        },
+                      ]}
+                    />
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.smallLabel, { color: colors.onSurfaceVariant }]}>
+                      Borç Bölümü Seçin
+                    </Text>
+                    <View style={styles.categoryWrap}>
+                      {DEBT_CATEGORIES.map((cat) => {
+                        const selected = editDebtCategoryId === cat.id;
+                        return (
+                          <Pressable
+                            key={cat.id}
+                            onPress={() => setEditDebtCategoryId(cat.id)}
+                            style={[
+                              styles.chipButton,
+                              {
+                                backgroundColor: selected ? colors.primary : colors.surface,
+                                borderColor: selected ? colors.primary : colors.outline,
+                              },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.chipText,
+                                {
+                                  color: selected ? colors.onPrimary : colors.onSurface,
+                                  fontSize: scaledSize(15, preferences.largeText),
+                                },
+                              ]}>
+                              {cat.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
                   </View>
                 </View>
               )}
@@ -905,6 +996,7 @@ export default function ConfirmTransactionScreen() {
                             {isSelected
                               ? `  →  Ödeme Sonrası: ${formatCurrency(previewRemaining)}`
                               : ''}
+                            {debt.dueDate ? `\nSon Ödeme: ${formatTurkishDate(debt.dueDate)}` : ''}
                           </Text>
                         </Pressable>
                       );

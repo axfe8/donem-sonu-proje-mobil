@@ -3,12 +3,13 @@
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader } from '@/components/AppHeader';
 import { TactileButton } from '@/components/TactileButton';
+import { getDebtCategoryLabel } from '@/constants/categories';
 import { RADIUS, SPACING } from '@/constants/colors';
 import { FONT_FAMILY, scaledSize } from '@/constants/typography';
 import { usePreferences } from '@/context/PreferencesContext';
@@ -16,13 +17,39 @@ import { useDebts } from '@/hooks/useDebts';
 import { useFinancialSummary } from '@/hooks/useFinancialSummary';
 import { useTransactions } from '@/hooks/useTransactions';
 import { generateMonthlyInsight } from '@/services/geminiService';
+import { DebtCategoryId } from '@/types/finance';
 import { formatCurrency } from '@/utils/formatters';
 
 export default function SummaryScreen() {
   const { colors, preferences } = usePreferences();
   const { transactions, loading } = useTransactions();
-  const { openDebts, removeDebt } = useDebts();
+  const { openDebts } = useDebts();
   const summary = useFinancialSummary(transactions);
+
+  // Acik borclari "Nereden Geldi?" ve "Nereye Harcandi?" ile ayni sekilde kategoriye gore gruplar.
+  const debtBreakdown = useMemo(() => {
+    const map = new Map<
+      DebtCategoryId,
+      { categoryId: DebtCategoryId; categoryLabel: string; totalRemaining: number; count: number }
+    >();
+
+    for (const debt of openDebts) {
+      const existing = map.get(debt.categoryId);
+      if (existing) {
+        existing.totalRemaining += debt.remainingAmount;
+        existing.count += 1;
+      } else {
+        map.set(debt.categoryId, {
+          categoryId: debt.categoryId,
+          categoryLabel: debt.categoryLabel || getDebtCategoryLabel(debt.categoryId),
+          totalRemaining: debt.remainingAmount,
+          count: 1,
+        });
+      }
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.totalRemaining - a.totalRemaining);
+  }, [openDebts]);
 
   const [insightText, setInsightText] = useState(
     'Bu ay için henüz kayıt yok. Sesli Asistan ile harcamalarınızı veya gelirinizi kolayca ekleyebilirsiniz.'
@@ -69,24 +96,6 @@ export default function SummaryScreen() {
       active = false;
     };
   }, [summary, openDebts]);
-
-  // Borc kartina dokunuldugunda kullanici onayi ile borcu silme secenegi sunar.
-  const handleDebtPress = (debtId: string, title: string, remaining: number) => {
-    Alert.alert(
-      title,
-      `Kalan borç: ${formatCurrency(remaining)}. Bu borç kaydını listeden silmek istiyor musunuz?`,
-      [
-        { text: 'Vazgeç', style: 'cancel' },
-        {
-          text: 'Sil',
-          style: 'destructive',
-          onPress: () => {
-            void removeDebt(debtId);
-          },
-        },
-      ]
-    );
-  };
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top']}>
@@ -431,7 +440,7 @@ export default function SummaryScreen() {
                 )}
               </View>
 
-              {/* 4. Borclarim listesi */}
+              {/* 4. Borclarim (kategori bazli gruplanmis, dokunulunca borc detay ve son odeme tarihleri acilir) */}
               <View style={styles.breakdownSection}>
                 <Text
                   style={[
@@ -444,7 +453,7 @@ export default function SummaryScreen() {
                   Borçlarım
                 </Text>
 
-                {openDebts.length === 0 ? (
+                {debtBreakdown.length === 0 ? (
                   <View
                     style={[
                       styles.emptyCategoryBox,
@@ -465,12 +474,21 @@ export default function SummaryScreen() {
                     </Text>
                   </View>
                 ) : (
-                  openDebts.map((debt) => (
+                  debtBreakdown.map((item) => (
                     <Pressable
-                      key={debt.id}
+                      key={item.categoryId}
                       accessibilityRole="button"
-                      accessibilityLabel={`${debt.title} borcu`}
-                      onPress={() => handleDebtPress(debt.id, debt.title, debt.remainingAmount)}
+                      accessibilityLabel={`${item.categoryLabel} borç kayıtlarını gör`}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/category-detail',
+                          params: {
+                            type: 'debt',
+                            categoryId: item.categoryId,
+                            categoryLabel: item.categoryLabel,
+                          },
+                        })
+                      }
                       style={({ pressed }) => [
                         styles.categoryRow,
                         {
@@ -488,17 +506,17 @@ export default function SummaryScreen() {
                               fontSize: scaledSize(20, preferences.largeText),
                             },
                           ]}>
-                          {debt.title}
+                          {item.categoryLabel}
                         </Text>
                         <Text
                           style={[
                             styles.categoryCount,
                             {
                               color: colors.onSurfaceVariant,
-                              fontSize: scaledSize(15, preferences.largeText),
+                              fontSize: scaledSize(16, preferences.largeText),
                             },
                           ]}>
-                          Toplam: {formatCurrency(debt.totalAmount)}
+                          {item.count} borç kaydı
                         </Text>
                       </View>
                       <Text
@@ -509,7 +527,7 @@ export default function SummaryScreen() {
                             fontSize: scaledSize(22, preferences.largeText),
                           },
                         ]}>
-                        {formatCurrency(debt.remainingAmount)}
+                        {formatCurrency(item.totalRemaining)}
                       </Text>
                     </Pressable>
                   ))

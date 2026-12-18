@@ -19,7 +19,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppHeader } from '@/components/AppHeader';
 import { ChatBubble } from '@/components/ChatBubble';
 import { TactileButton } from '@/components/TactileButton';
-import { getCategoryLabel } from '@/constants/categories';
+import { getCategoryLabel, getDebtCategoryLabel } from '@/constants/categories';
 import { RADIUS, SPACING } from '@/constants/colors';
 import { FONT_FAMILY, scaledSize } from '@/constants/typography';
 import { useAuth } from '@/context/AuthContext';
@@ -124,7 +124,10 @@ export default function AssistantScreen() {
       setPendingAction({
         kind: 'debt_add',
         title: result.debtAdd.title,
+        categoryId: result.debtAdd.categoryId,
+        categoryLabel: getDebtCategoryLabel(result.debtAdd.categoryId),
         amount: result.debtAdd.amount,
+        dueDate: result.debtAdd.dueDate,
         date: result.debtAdd.date,
         spokenText: result.transcript,
       });
@@ -275,8 +278,8 @@ export default function AssistantScreen() {
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.container}>
-          {/* Paylasilan ust baslik: Akrep logosu + Sesli Asistan + Yardim */}
-          <AppHeader title="Sesli Asistan" mode="root" />
+          {/* Paylasilan ust baslik: Akrep logosu + Akrep Sesli Asistan + Yardim */}
+          <AppHeader title="Akrep Sesli Asistan" mode="root" />
 
           {/* Kaydirilabilir sohbet ve hizli soru alani */}
           <ScrollView

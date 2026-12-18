@@ -1,4 +1,4 @@
-import { CategoryId, IncomeKind, TransactionType } from '@/types/finance';
+import { CategoryId, DebtCategoryId, IncomeKind, TransactionType } from '@/types/finance';
 
 // Kategori tanim modeli: her kategorinin kimligi, sade Turkce adi ve turu bulunur.
 export interface CategoryDefinition {
@@ -38,8 +38,23 @@ export const INCOME_KIND_TO_CATEGORY: Record<IncomeKind, CategoryId> = {
   'Ek Gelir': 'ek_gelir',
 };
 
+// Borc kategorileri (Ozet ekranindaki Borclarim bolumu icin).
+export const DEBT_CATEGORIES: { id: DebtCategoryId; label: string }[] = [
+  { id: 'kredi_karti', label: 'Kredi Kartı' },
+  { id: 'banka_kredi', label: 'Banka ve Kredi' },
+  { id: 'fatura_taksit', label: 'Fatura ve Taksit' },
+  { id: 'kisi_borcu', label: 'Eş Dost Borcu' },
+  { id: 'diger_borc', label: 'Diğer Borçlar' },
+];
+
 // Kategori kimligine gore ekranda gosterilecek Turkce adi dondurur.
 export function getCategoryLabel(categoryId: CategoryId): string {
   const found = ALL_CATEGORIES.find((item) => item.id === categoryId);
   return found ? found.label : 'Diğer Harcamalar';
+}
+
+// Borc kategori kimligine gore ekranda gosterilecek Turkce borc bolumu adini dondurur.
+export function getDebtCategoryLabel(categoryId: DebtCategoryId): string {
+  const found = DEBT_CATEGORIES.find((item) => item.id === categoryId);
+  return found ? found.label : 'Diğer Borçlar';
 }

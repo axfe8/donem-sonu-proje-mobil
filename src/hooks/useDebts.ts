@@ -9,7 +9,7 @@ import {
   recordDebtPayment,
   subscribeDebts,
 } from '@/services/debtRepository';
-import { Debt } from '@/types/finance';
+import { Debt, DebtCategoryId } from '@/types/finance';
 
 export function useDebts() {
   const { uid } = useAuth();
@@ -30,7 +30,14 @@ export function useDebts() {
   // Henuz kapanmamis (kalan tutari 0'dan buyuk) aktif borclar.
   const openDebts = debts.filter((d) => d.remainingAmount > 0);
 
-  const createDebt = async (payload: { title: string; totalAmount: number; date: string }) => {
+  const createDebt = async (payload: {
+    title: string;
+    categoryId: DebtCategoryId;
+    categoryLabel: string;
+    totalAmount: number;
+    dueDate: string;
+    date: string;
+  }) => {
     if (!uid) {
       throw new Error('Oturum henüz hazır değil.');
     }

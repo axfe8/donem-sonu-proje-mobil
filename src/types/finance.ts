@@ -66,12 +66,23 @@ export interface UserPreferences {
   hasCompletedOnboarding: boolean; // Karsilama ekrani gecildi mi
 }
 
+// Borc kategorileri icin sabit kimlikler.
+export type DebtCategoryId =
+  | 'kredi_karti'
+  | 'banka_kredi'
+  | 'fatura_taksit'
+  | 'kisi_borcu'
+  | 'diger_borc';
+
 // Firestore uzerinde saklanan tek bir borc kaydi.
 export interface Debt {
   id: string;
   title: string; // Ornek: "Kredi Karti", "Ziraat Kredi Karti"
+  categoryId: DebtCategoryId;
+  categoryLabel: string; // Ekranda gosterilen Turkce borc bolumu
   totalAmount: number; // Baslangic toplam borc tutari
   remainingAmount: number; // Odemelerden sonra kalan borc tutari
+  dueDate: string; // YYYY-MM-DD biciminde son odeme tarihi
   date: string; // YYYY-MM-DD biciminde eklenme tarihi
   createdAt: number;
   updatedAt: number;
@@ -87,7 +98,10 @@ export type PendingAction =
   | {
       kind: 'debt_add';
       title: string;
+      categoryId: DebtCategoryId;
+      categoryLabel: string;
       amount: number;
+      dueDate: string;
       date: string;
       spokenText: string;
     }
@@ -118,7 +132,9 @@ export interface GeminiAnalysisResult {
   // intent === 'debt_add' ise dolu gelen yeni borc bilgisi.
   debtAdd?: {
     title: string;
+    categoryId: DebtCategoryId;
     amount: number;
+    dueDate: string;
     date: string;
   };
   // intent === 'debt_payment' ise dolu gelen borc odeme bilgisi.

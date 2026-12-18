@@ -12,8 +12,9 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 
+import { getDebtCategoryLabel } from '@/constants/categories';
 import { db } from '@/services/firebase';
-import { Debt } from '@/types/finance';
+import { Debt, DebtCategoryId } from '@/types/finance';
 
 // Kullanicinin borclar koleksiyon referansini dondurur.
 function getDebtsCollection(uid: string) {
@@ -34,11 +35,15 @@ export function subscribeDebts(
       const items: Debt[] = snapshot.docs.map((docSnap) => {
         const data = docSnap.data();
         const total = Number(data.totalAmount || 0);
+        const categoryId: DebtCategoryId = data.categoryId || 'diger_borc';
         return {
           id: docSnap.id,
           title: String(data.title || 'Borç'),
+          categoryId,
+          categoryLabel: String(data.categoryLabel || getDebtCategoryLabel(categoryId)),
           totalAmount: total,
           remainingAmount: Number(data.remainingAmount ?? total),
+          dueDate: String(data.dueDate || data.date || ''),
           date: String(data.date || ''),
           createdAt: Number(data.createdAt || Date.now()),
           updatedAt: Number(data.updatedAt || Date.now()),
@@ -54,16 +59,26 @@ export function subscribeDebts(
   );
 }
 
-// Yeni bir borc kaydi ekler (baslangicta kalan borc toplam borca esittir).
+// Yeni bir borc kaydi ekler (kategori ve son odeme tarihi dahil).
 export async function addDebt(
   uid: string,
-  payload: { title: string; totalAmount: number; date: string }
+  payload: {
+    title: string;
+    categoryId: DebtCategoryId;
+    categoryLabel: string;
+    totalAmount: number;
+    dueDate: string;
+    date: string;
+  }
 ): Promise<string> {
   const now = Date.now();
   const docRef = await addDoc(getDebtsCollection(uid), {
     title: payload.title.trim(),
+    categoryId: payload.categoryId,
+    categoryLabel: payload.categoryLabel,
     totalAmount: payload.totalAmount,
     remainingAmount: payload.totalAmount,
+    dueDate: payload.dueDate,
     date: payload.date,
     createdAt: now,
     updatedAt: now,
