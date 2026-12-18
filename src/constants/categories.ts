@@ -14,6 +14,7 @@ export const EXPENSE_CATEGORIES: CategoryDefinition[] = [
   { id: 'saglik', label: 'Sağlık ve İlaç', type: 'expense' },
   { id: 'ulasim', label: 'Ulaşım', type: 'expense' },
   { id: 'ev', label: 'Ev ve Kira', type: 'expense' },
+  { id: 'borc_odeme', label: 'Borç Ödemesi', type: 'expense' },
   { id: 'diger', label: 'Diğer Harcamalar', type: 'expense' },
 ];
 

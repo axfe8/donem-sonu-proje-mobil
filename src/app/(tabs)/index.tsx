@@ -25,6 +25,7 @@ import { FONT_FAMILY, scaledSize } from '@/constants/typography';
 import { useAuth } from '@/context/AuthContext';
 import { usePendingTransaction } from '@/context/PendingTransactionContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { useDebts } from '@/hooks/useDebts';
 import { useFinancialSummary } from '@/hooks/useFinancialSummary';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useVoiceRecorder } from '@/hooks/useVoiceRecorder';
@@ -44,8 +45,9 @@ const INITIAL_WELCOME_MESSAGE: ChatMessage = {
 export default function AssistantScreen() {
   const { uid, error: authError } = useAuth();
   const { colors, preferences } = usePreferences();
-  const { setPendingDraft } = usePendingTransaction();
+  const { setPendingAction, setPendingDraft } = usePendingTransaction();
   const { transactions } = useTransactions();
+  const { openDebts } = useDebts();
   const summary = useFinancialSummary(transactions);
   const { isRecording, recordError, startRecording, stopRecording, clearRecordError } =
     useVoiceRecorder();
@@ -111,6 +113,83 @@ export default function AssistantScreen() {
       return;
     }
 
+    // Yeni borc kaydi algilandiysa onay ekranina borc taslagi gonderir.
+    if (result.intent === 'debt_add' && result.debtAdd) {
+      await addChatMessage(uid, {
+        role: 'user',
+        text: result.transcript,
+        redirectedToConfirm: true,
+      });
+
+      setPendingAction({
+        kind: 'debt_add',
+        title: result.debtAdd.title,
+        amount: result.debtAdd.amount,
+        date: result.debtAdd.date,
+        spokenText: result.transcript,
+      });
+
+      if (preferences.readAloud) {
+        speakTurkish('Borç bilginiz anlaşıldı. Şimdi onay ekranından kontrol edip kaydedebilirsiniz.');
+      }
+
+      router.push('/(tabs)/confirm');
+      return;
+    }
+
+    // Mevcut bir borca odeme algilandiysa onay ekranina gonderir (belirsizse secim yaptirir).
+    if (result.intent === 'debt_payment' && result.debtPayment) {
+      if (openDebts.length === 0) {
+        const noDebtReply =
+          'Kayıtlı açık bir borcunuz görünmüyor. Önce borcunuzu ekleyebilir veya bunu normal harcama olarak kaydedebilirsiniz.';
+        await addChatMessage(uid, { role: 'user', text: result.transcript });
+        await addChatMessage(uid, { role: 'assistant', text: noDebtReply });
+        if (preferences.readAloud) {
+          speakTurkish(noDebtReply);
+        }
+        return;
+      }
+
+      // Eslestirilen borc ID'si gercekten acik borclarda var mi kontrol eder.
+      const validMatched = openDebts.find((d) => d.id === result.debtPayment?.matchedDebtId);
+      const isAmbiguous =
+        result.debtPayment.isAmbiguous || (!validMatched && openDebts.length > 1);
+      const resolvedDebtId = validMatched
+        ? validMatched.id
+        : openDebts.length === 1
+          ? openDebts[0].id
+          : null;
+
+      await addChatMessage(uid, {
+        role: 'user',
+        text: result.transcript,
+        redirectedToConfirm: true,
+      });
+
+      setPendingAction({
+        kind: 'debt_payment',
+        amount: result.debtPayment.amount,
+        matchedDebtId: isAmbiguous ? null : resolvedDebtId,
+        isAmbiguous,
+        debtQuery: result.debtPayment.debtQuery,
+        date: result.debtPayment.date,
+        spokenText: result.transcript,
+      });
+
+      if (preferences.readAloud) {
+        if (isAmbiguous) {
+          speakTurkish(
+            'Birden fazla borcunuz var, onay ekranından hangisini ödediğinizi seçip kaydedebilirsiniz.'
+          );
+        } else {
+          speakTurkish('Borç ödemeniz anlaşıldı. Şimdi onay ekranından kontrol edip kaydedebilirsiniz.');
+        }
+      }
+
+      router.push('/(tabs)/confirm');
+      return;
+    }
+
     // Soru veya genel sohbet ise kullanici ve asistan mesajlarini sohbete ekler.
     await addChatMessage(uid, { role: 'user', text: result.transcript });
     await addChatMessage(uid, { role: 'assistant', text: result.replyText });
@@ -143,6 +222,7 @@ export default function AssistantScreen() {
         audio.mimeType,
         summary,
         transactions,
+        openDebts,
         messages
       );
       await handleAnalysisResult(result, 'voice');
@@ -168,7 +248,7 @@ export default function AssistantScreen() {
 
     try {
       setIsProcessing(true);
-      const result = await analyzeTextInput(clean, summary, transactions, messages);
+      const result = await analyzeTextInput(clean, summary, transactions, openDebts, messages);
       await handleAnalysisResult(result, 'manual');
     } catch (err) {
       const msg =

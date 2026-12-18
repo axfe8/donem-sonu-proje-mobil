@@ -5,6 +5,7 @@ import { ALL_CATEGORIES } from '@/constants/categories';
 import {
   CategoryId,
   ChatMessage,
+  Debt,
   GeminiAnalysisResult,
   MonthlySummary,
   Transaction,
@@ -99,10 +100,11 @@ function buildLast12MonthsSummary(allTransactions: Transaction[]): string {
     .join('\n');
 }
 
-// Kullanicinin gercek finansal verilerini (mevcut ay + son 12 ay ozetleri + tarihli tekil kayitlar) hazirlar.
+// Kullanicinin gercek finansal verilerini (mevcut ay + son 12 ay + acik borclar + tarihli kayitlar) hazirlar.
 function buildFinancialContextText(
   summary: MonthlySummary,
-  allTransactions: Transaction[]
+  allTransactions: Transaction[],
+  openDebts: Debt[]
 ): string {
   const categoryLines =
     summary.categoryBreakdown.length > 0
@@ -113,6 +115,16 @@ function buildFinancialContextText(
           )
           .join('\n')
       : '- Henüz harcama kaydı yok.';
+
+  const openDebtLines =
+    openDebts.length > 0
+      ? openDebts
+          .map(
+            (d) =>
+              `- [ID: ${d.id}] ${d.title} | Kalan: ${formatCurrency(d.remainingAmount)} | Başlangıç: ${formatCurrency(d.totalAmount)} (${formatTurkishDate(d.date)})`
+          )
+          .join('\n')
+      : '- Açık borç kaydı yok.';
 
   // Tarihli tekil sorulari ("14 Ekim'de markete ne kadar harcadim?") yanitlamak icin son 150 kayit.
   const detailedLines =
@@ -134,6 +146,8 @@ function buildFinancialContextText(
     `Bu Ay Kalan Para: ${formatCurrency(summary.remaining)}`,
     'Bu Ay Bölümlere Göre Harcamalar:',
     categoryLines,
+    'Açık Borçlarım (borç ödemelerinde doğru ID eşleştirmek için kullan):',
+    openDebtLines,
     'Son 12 Ayın Aylık Özetleri (karşılaştırma ve geçmiş ay soruları için):',
     buildLast12MonthsSummary(allTransactions),
     'Tarihli İşlem Geçmişi (belirli bir gün veya işlem sorulursa buradan bak):',
@@ -145,6 +159,7 @@ function buildFinancialContextText(
 function buildAnalysisPrompt(
   summary: MonthlySummary,
   allTransactions: Transaction[],
+  openDebts: Debt[],
   recentHistory: ChatMessage[]
 ): string {
   const allowedCategories = ALL_CATEGORIES.map((c) => `${c.id} (${c.label})`).join(', ');
@@ -155,11 +170,11 @@ function buildAnalysisPrompt(
 
   return `
 Sen "Akrep" mobil uygulamasının sabırlı, saygılı ve sade Türkçe konuşan Yardımcı Asistanısın.
-Kullanıcılar çoğunlukla yaşlı veya teknolojiye uzak kişiler olabilir. Yöresel şive, yavaş konuşma, duraklama veya günlük para ifadeleri ("verdim", "ödedim", "aldım", "yattı", "harcadım", "maaşım geldi") kullanabilirler.
+Kullanıcılar çoğunlukla yaşlı veya teknolojiye uzak kişiler olabilir. Yöresel şive, yavaş konuşma, duraklama veya günlük para ifadeleri ("verdim", "ödedim", "aldım", "yattı", "harcadım", "maaşım geldi", "borcum var", "borcumun yarısını ödedim") kullanabilirler.
 Teknik kelimeler asla kullanma. Kısa, sıcak ve anlaşılır "Siz" diliyle yanıt ver.
 
 KULLANICININ GÜNCEL VE GEÇMİŞ FİNANSAL VERİLERİ:
-${buildFinancialContextText(summary, allTransactions)}
+${buildFinancialContextText(summary, allTransactions, openDebts)}
 
 SON SOHBET GEÇMİŞİ:
 ${historyText || 'Yok'}
@@ -171,7 +186,7 @@ GÖREVİN:
 Kullanıcının sesini (veya metnini) analiz et ve SADECE aşağıdaki yapıda geçerli bir JSON döndür:
 {
   "transcript": "Kullanıcının söylediği veya yazdığı cümlenin temiz Türkçe metni",
-  "intent": "transaction" | "question" | "unclear",
+  "intent": "transaction" | "debt_add" | "debt_payment" | "question" | "unclear",
   "transaction": {
     "title": "Kısa anlaşılır başlık (örnek: Market Alışverişi, Elektrik Faturası, Emekli Maaşı)",
     "amount": 450,
@@ -179,15 +194,33 @@ Kullanıcının sesini (veya metnini) analiz et ve SADECE aşağıdaki yapıda g
     "categoryId": "mutfak",
     "date": "${getTodayIsoDate()}"
   },
+  "debtAdd": {
+    "title": "Borç adı (örnek: Kredi Kartı, Ziraat Kredi Kartı, Bakkal Borcu)",
+    "amount": 30000,
+    "date": "${getTodayIsoDate()}"
+  },
+  "debtPayment": {
+    "amount": 15000,
+    "matchedDebtId": "Açık borç listesindeki tam [ID: ...] değeri veya belirsizse null",
+    "isAmbiguous": false,
+    "debtQuery": "Kullanıcının bahsettiği borç adı (örnek: Kredi Kartı)",
+    "date": "${getTodayIsoDate()}"
+  },
   "replyText": "Kullanıcıya gösterilecek 1-3 cümlelik sade Türkçe yanıt"
 }
 
 KURALLAR:
-1. Eğer kullanıcı bir harcama veya gelir tutarı söylüyorsa (örnek: "Markete 450 lira verdim", "Emekli maaşım 18500 lira yattı"), "intent" değerini "transaction" yap ve "transaction" nesnesini eksiksiz doldur.
-2. Harcamalarda categoryId şunlardan biri olmalı: mutfak, faturalar, saglik, ulasim, ev, diger.
-3. Gelirlerde categoryId şunlardan biri olmalı: emekli, maas, ek_gelir.
-4. Eğer kullanıcı soru soruyorsa veya tavsiye istiyorsa (örnek: "Bu ay ne kadar harcadım?", "Bütçem nasıl?"), "intent" değerini "question" yap, "transaction" alanını boş bırak ve yukarıdaki gerçek rakamlara dayanarak "replyText" alanına net yanıt yaz.
-5. Eğer ses boşsa, anlaşılmıyorsa veya gürültüden ibaretse "intent" değerini "unclear" yap ve "replyText" içine nazikçe tekrar söylemesini iste.
+1. YENİ BORÇ EKLEME: Kullanıcı yeni bir borcu olduğunu söylüyorsa ("30.000 TL kredi kartı borcum var", "Eczaneye 500 lira borç yazdım"), "intent": "debt_add" yap ve "debtAdd" nesnesini doldur.
+2. BORÇ ÖDEMESİ: Kullanıcı mevcut bir borcunun tamamını veya bir kısmını ödediğini söylüyorsa ("Kredi kartı borcumun 15.000 TL'sini ödedim", "15 binlik kredi kartımın 7.500 lirasını yatırdım"):
+   - "intent": "debt_payment" yap ve "debtPayment" nesnesini doldur.
+   - Yukarıdaki "Açık Borçlarım" listesine bak:
+     * Tek bir borç kesin eşleşiyorsa (ör. tek kredi kartı varsa veya kullanıcı "15 binlik" / "Ziraat" gibi ayırt edici bilgi verdiyse) "matchedDebtId" alanına o borcun ID'sini yaz ve "isAmbiguous": false yap.
+     * Benzer isimli 2 veya daha fazla açık borç varsa ve kullanıcı hangisini kastettiğini net söylemediyse (ör. iki ayrı "Kredi Kartı" borcu var ve sadece "Kredi kartı borcumun 7.500 TL'sini ödedim" dedi), TAHMİN ETME: "matchedDebtId": null ve "isAmbiguous": true yap.
+3. NORMAL GELİR / GİDER: Kullanıcı harcama veya gelir söylüyorsa ("Markete 450 lira verdim", "Emekli maaşım 18500 lira yattı"), "intent": "transaction" yap ve "transaction" nesnesini doldur.
+   - Harcamalarda categoryId: mutfak, faturalar, saglik, ulasim, ev, borc_odeme, diger.
+   - Gelirlerde categoryId: emekli, maas, ek_gelir.
+4. SORU / ANALİZ: Kullanıcı harcama, geçmiş ay, tarihli kayıt veya kalan borç soruyorsa ("Ne kadar borcum kaldı?", "Kasım'da market ne tuttu?", "14 Ekim'de ne harcadım?"), "intent": "question" yap ve yukarıdaki gerçek rakamlarla "replyText" içine net yanıt yaz.
+5. Ses boşsa veya anlaşılmıyorsa "intent": "unclear" yap ve nazikçe tekrar söylemesini iste.
 `.trim();
 }
 
@@ -253,8 +286,10 @@ function parseAnalysisJson(rawText: string, fallbackTranscript: string): GeminiA
     .trim();
 
   const parsed = JSON.parse(cleaned);
-  const intent: GeminiAnalysisResult['intent'] =
-    parsed.intent === 'transaction' || parsed.intent === 'question' ? parsed.intent : 'unclear';
+  const validIntents = ['transaction', 'debt_add', 'debt_payment', 'question'] as const;
+  const intent: GeminiAnalysisResult['intent'] = validIntents.includes(parsed.intent)
+    ? parsed.intent
+    : 'unclear';
 
   const result: GeminiAnalysisResult = {
     transcript:
@@ -292,20 +327,64 @@ function parseAnalysisJson(rawText: string, fallbackTranscript: string): GeminiA
       result.intent = 'unclear';
       result.replyText = 'Tutarı net duyamadım. Lütfen tutarı tekrar söyler misiniz?';
     }
+  } else if (intent === 'debt_add' && parsed.debtAdd) {
+    const amount = Number(parsed.debtAdd.amount);
+    if (Number.isFinite(amount) && amount > 0) {
+      result.debtAdd = {
+        title:
+          typeof parsed.debtAdd.title === 'string' && parsed.debtAdd.title.trim()
+            ? parsed.debtAdd.title.trim()
+            : 'Borç',
+        amount,
+        date:
+          typeof parsed.debtAdd.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.debtAdd.date)
+            ? parsed.debtAdd.date
+            : getTodayIsoDate(),
+      };
+    } else {
+      result.intent = 'unclear';
+      result.replyText = 'Borç tutarını net duyamadım. Lütfen tekrar söyler misiniz?';
+    }
+  } else if (intent === 'debt_payment' && parsed.debtPayment) {
+    const amount = Number(parsed.debtPayment.amount);
+    if (Number.isFinite(amount) && amount > 0) {
+      result.debtPayment = {
+        amount,
+        matchedDebtId:
+          typeof parsed.debtPayment.matchedDebtId === 'string' &&
+          parsed.debtPayment.matchedDebtId.trim()
+            ? parsed.debtPayment.matchedDebtId.trim()
+            : null,
+        isAmbiguous: Boolean(parsed.debtPayment.isAmbiguous),
+        debtQuery:
+          typeof parsed.debtPayment.debtQuery === 'string' && parsed.debtPayment.debtQuery.trim()
+            ? parsed.debtPayment.debtQuery.trim()
+            : 'Borç',
+        date:
+          typeof parsed.debtPayment.date === 'string' &&
+          /^\d{4}-\d{2}-\d{2}$/.test(parsed.debtPayment.date)
+            ? parsed.debtPayment.date
+            : getTodayIsoDate(),
+      };
+    } else {
+      result.intent = 'unclear';
+      result.replyText = 'Ödediğiniz tutarı net duyamadım. Lütfen tekrar söyler misiniz?';
+    }
   }
 
   return result;
 }
 
-// Kaydedilen ses dosyasini (base64) Gemini'ye gonderir; sesi yazıya doker ve islem/soru ayristirir.
+// Kaydedilen ses dosyasini (base64) Gemini'ye gonderir; sesi yazıya doker ve islem/borc/soru ayristirir.
 export async function analyzeVoiceInput(
   audioBase64: string,
   mimeType: string,
   summary: MonthlySummary,
   allTransactions: Transaction[],
+  openDebts: Debt[],
   recentHistory: ChatMessage[]
 ): Promise<GeminiAnalysisResult> {
-  const prompt = buildAnalysisPrompt(summary, allTransactions, recentHistory);
+  const prompt = buildAnalysisPrompt(summary, allTransactions, openDebts, recentHistory);
   const rawResponse = await callGeminiApi(
     [
       {
@@ -327,17 +406,21 @@ export async function analyzeTextInput(
   userText: string,
   summary: MonthlySummary,
   allTransactions: Transaction[],
+  openDebts: Debt[],
   recentHistory: ChatMessage[]
 ): Promise<GeminiAnalysisResult> {
-  const prompt = `${buildAnalysisPrompt(summary, allTransactions, recentHistory)}\n\nKULLANICI MESAJI:\n"${userText}"`;
+  const prompt = `${buildAnalysisPrompt(summary, allTransactions, openDebts, recentHistory)}\n\nKULLANICI MESAJI:\n"${userText}"`;
   const rawResponse = await callGeminiApi([{ text: prompt }], true);
 
   return parseAnalysisJson(rawResponse, userText);
 }
 
 // Aylik Ozet ekranindaki "Asistan Ozeti" karti icin 2-3 cumlelik sade Turkce yorum uretir.
-export async function generateMonthlyInsight(summary: MonthlySummary): Promise<string> {
-  if (summary.totalIncome === 0 && summary.totalExpense === 0) {
+export async function generateMonthlyInsight(
+  summary: MonthlySummary,
+  openDebts: Debt[] = []
+): Promise<string> {
+  if (summary.totalIncome === 0 && summary.totalExpense === 0 && openDebts.length === 0) {
     return 'Bu ay için henüz kayıt yok. Sesli Asistan ile harcamalarınızı veya gelirinizi kolayca ekleyebilirsiniz.';
   }
 
@@ -345,7 +428,7 @@ export async function generateMonthlyInsight(summary: MonthlySummary): Promise<s
 Aşağıdaki aylık bütçe verilerine bakarak kullanıcıya EN FAZLA 2 kısa cümlelik, sade ve sıcak Türkçe bir özet yaz.
 Teknik terim kullanma. Rakamları anlaşılır biçimde yorumla.
 
-${buildFinancialContextText(summary, summary.transactions)}
+${buildFinancialContextText(summary, summary.transactions, openDebts)}
 `.trim();
 
   return callGeminiApi([{ text: prompt }], false);

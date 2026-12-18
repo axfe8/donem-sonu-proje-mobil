@@ -20,6 +20,7 @@ import { RADIUS, SPACING } from '@/constants/colors';
 import { FONT_FAMILY, scaledSize } from '@/constants/typography';
 import { useAuth } from '@/context/AuthContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { useDebts } from '@/hooks/useDebts';
 import { useTransactions } from '@/hooks/useTransactions';
 import { getTurkishAuthError } from '@/services/authService';
 import { clearAllChatMessages } from '@/services/chatRepository';
@@ -30,6 +31,7 @@ export default function HelpSettingsScreen() {
     useAuth();
   const { colors, preferences, updatePreference } = usePreferences();
   const { wipeAllTransactions } = useTransactions();
+  const { wipeAllDebts } = useDebts();
 
   // Hibrit hesap yedekleme / giris form durumu.
   const [authMode, setAuthMode] = useState<'none' | 'link' | 'login'>('none');
@@ -82,6 +84,7 @@ export default function HelpSettingsScreen() {
             try {
               setIsDeleting(true);
               await wipeAllTransactions();
+              await wipeAllDebts();
               if (uid) {
                 await clearAllChatMessages(uid);
               }
@@ -139,7 +142,7 @@ export default function HelpSettingsScreen() {
                   lineHeight: scaledSize(26, preferences.largeText),
                 },
               ]}>
-              {'• Harcama eklemek için: "Markete 450 lira verdim" deyin.\n• Gelir eklemek için: "Emekli maaşım 18.500 lira yattı" deyin.\n• Soru sormak için: "Bu ay ne kadar harcadım?" diye sorun.'}
+              {'• Harcama: "Markete 450 lira verdim" deyin.\n• Gelir: "Emekli maaşım 18.500 lira yattı" deyin.\n• Borç: "30.000 TL kredi kartı borcum var" veya "15.000 TL ödedim" deyin.\n• Soru: "Bu ay ne kadar harcadım?" diye sorun.'}
             </Text>
           </View>
 

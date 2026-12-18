@@ -16,6 +16,7 @@ export type CategoryId =
   | 'saglik'
   | 'ulasim'
   | 'ev'
+  | 'borc_odeme'
   | 'diger'
   | 'emekli'
   | 'maas'
@@ -65,18 +66,67 @@ export interface UserPreferences {
   hasCompletedOnboarding: boolean; // Karsilama ekrani gecildi mi
 }
 
+// Firestore uzerinde saklanan tek bir borc kaydi.
+export interface Debt {
+  id: string;
+  title: string; // Ornek: "Kredi Karti", "Ziraat Kredi Karti"
+  totalAmount: number; // Baslangic toplam borc tutari
+  remainingAmount: number; // Odemelerden sonra kalan borc tutari
+  date: string; // YYYY-MM-DD biciminde eklenme tarihi
+  createdAt: number;
+  updatedAt: number;
+}
+
+// Onay ekraninda kullanicinin onaylayabilecegi 3 islem turu:
+// normal gelir/gider, yeni borc ekleme veya mevcut borctan odeme dusme.
+export type PendingAction =
+  | {
+      kind: 'transaction';
+      draft: TransactionDraft;
+    }
+  | {
+      kind: 'debt_add';
+      title: string;
+      amount: number;
+      date: string;
+      spokenText: string;
+    }
+  | {
+      kind: 'debt_payment';
+      amount: number;
+      matchedDebtId: string | null;
+      isAmbiguous: boolean;
+      debtQuery: string;
+      date: string;
+      spokenText: string;
+    };
+
 // Gemini modelinin ses veya metin analizinden dondurdugu yapilandirilmis sonuc.
 export interface GeminiAnalysisResult {
   // Kullanicinin soyledigi (veya yazdigi) anlasilan cumle.
   transcript: string;
-  // Konusma bir gelir/gider kaydi mi yoksa genel soru/sohbet mi?
-  intent: 'transaction' | 'question' | 'unclear';
+  // Konusmanin amaci: gelir/gider, borc ekleme, borc odeme, soru veya belirsiz.
+  intent: 'transaction' | 'debt_add' | 'debt_payment' | 'question' | 'unclear';
   // intent === 'transaction' ise dolu gelen islem taslagi.
   transaction?: {
     title: string;
     amount: number;
     type: TransactionType;
     categoryId: CategoryId;
+    date: string;
+  };
+  // intent === 'debt_add' ise dolu gelen yeni borc bilgisi.
+  debtAdd?: {
+    title: string;
+    amount: number;
+    date: string;
+  };
+  // intent === 'debt_payment' ise dolu gelen borc odeme bilgisi.
+  debtPayment?: {
+    amount: number;
+    matchedDebtId: string | null;
+    isAmbiguous: boolean;
+    debtQuery: string;
     date: string;
   };
   // intent === 'question' veya 'unclear' ise asistandan donecek sade Turkce yanit.

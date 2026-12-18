@@ -4,7 +4,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader } from '@/components/AppHeader';
@@ -12,6 +12,7 @@ import { TactileButton } from '@/components/TactileButton';
 import { RADIUS, SPACING } from '@/constants/colors';
 import { FONT_FAMILY, scaledSize } from '@/constants/typography';
 import { usePreferences } from '@/context/PreferencesContext';
+import { useDebts } from '@/hooks/useDebts';
 import { useFinancialSummary } from '@/hooks/useFinancialSummary';
 import { useTransactions } from '@/hooks/useTransactions';
 import { generateMonthlyInsight } from '@/services/geminiService';
@@ -20,6 +21,7 @@ import { formatCurrency } from '@/utils/formatters';
 export default function SummaryScreen() {
   const { colors, preferences } = usePreferences();
   const { transactions, loading } = useTransactions();
+  const { openDebts, removeDebt } = useDebts();
   const summary = useFinancialSummary(transactions);
 
   const [insightText, setInsightText] = useState(
@@ -32,7 +34,7 @@ export default function SummaryScreen() {
     let active = true;
 
     async function loadInsight() {
-      if (summary.totalIncome === 0 && summary.totalExpense === 0) {
+      if (summary.totalIncome === 0 && summary.totalExpense === 0 && openDebts.length === 0) {
         setInsightText(
           'Bu ay için henüz kayıt yok. Sesli Asistan ile harcamalarınızı veya gelirinizi kolayca ekleyebilirsiniz.'
         );
@@ -41,7 +43,7 @@ export default function SummaryScreen() {
 
       try {
         setInsightLoading(true);
-        const text = await generateMonthlyInsight(summary);
+        const text = await generateMonthlyInsight(summary, openDebts);
         if (active) {
           setInsightText(text);
         }
@@ -66,7 +68,25 @@ export default function SummaryScreen() {
     return () => {
       active = false;
     };
-  }, [summary]);
+  }, [summary, openDebts]);
+
+  // Borc kartina dokunuldugunda kullanici onayi ile borcu silme secenegi sunar.
+  const handleDebtPress = (debtId: string, title: string, remaining: number) => {
+    Alert.alert(
+      title,
+      `Kalan borç: ${formatCurrency(remaining)}. Bu borç kaydını listeden silmek istiyor musunuz?`,
+      [
+        { text: 'Vazgeç', style: 'cancel' },
+        {
+          text: 'Sil',
+          style: 'destructive',
+          onPress: () => {
+            void removeDebt(debtId);
+          },
+        },
+      ]
+    );
+  };
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top']}>
@@ -411,7 +431,92 @@ export default function SummaryScreen() {
                 )}
               </View>
 
-              {/* 4. Asistan Ozeti karti (en altta, Sesle Soru Sor dugmesinin hemen ustunde) */}
+              {/* 4. Borclarim listesi */}
+              <View style={styles.breakdownSection}>
+                <Text
+                  style={[
+                    styles.sectionHeading,
+                    {
+                      color: colors.onSurface,
+                      fontSize: scaledSize(20, preferences.largeText),
+                    },
+                  ]}>
+                  Borçlarım
+                </Text>
+
+                {openDebts.length === 0 ? (
+                  <View
+                    style={[
+                      styles.emptyCategoryBox,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.outline,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.emptyCategoryText,
+                        {
+                          color: colors.onSurfaceVariant,
+                          fontSize: scaledSize(16, preferences.largeText),
+                        },
+                      ]}>
+                      Açık borç kaydınız bulunmuyor.
+                    </Text>
+                  </View>
+                ) : (
+                  openDebts.map((debt) => (
+                    <Pressable
+                      key={debt.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${debt.title} borcu`}
+                      onPress={() => handleDebtPress(debt.id, debt.title, debt.remainingAmount)}
+                      style={({ pressed }) => [
+                        styles.categoryRow,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.warning,
+                          opacity: pressed ? 0.85 : 1,
+                        },
+                      ]}>
+                      <View style={styles.categoryLeft}>
+                        <Text
+                          style={[
+                            styles.categoryTitle,
+                            {
+                              color: colors.onSurface,
+                              fontSize: scaledSize(20, preferences.largeText),
+                            },
+                          ]}>
+                          {debt.title}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.categoryCount,
+                            {
+                              color: colors.onSurfaceVariant,
+                              fontSize: scaledSize(15, preferences.largeText),
+                            },
+                          ]}>
+                          Toplam: {formatCurrency(debt.totalAmount)}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.categoryAmount,
+                          {
+                            color: colors.warning,
+                            fontSize: scaledSize(22, preferences.largeText),
+                          },
+                        ]}>
+                        {formatCurrency(debt.remainingAmount)}
+                      </Text>
+                    </Pressable>
+                  ))
+                )}
+              </View>
+
+              {/* 5. Asistan Ozeti karti (en altta, Sesle Soru Sor dugmesinin hemen ustunde) */}
               <View
                 style={[
                   styles.insightCard,

@@ -33,7 +33,7 @@ interface CustomTabBarProps {
 
 export function CustomTabBar({ state, navigateToTab }: CustomTabBarProps) {
   const { colors, preferences } = usePreferences();
-  const { pendingDraft } = usePendingTransaction();
+  const { pendingAction } = usePendingTransaction();
   const insets = useSafeAreaInsets();
 
   return (
@@ -66,7 +66,7 @@ export function CustomTabBar({ state, navigateToTab }: CustomTabBarProps) {
             }
           };
 
-          const showBadge = route.name === 'confirm' && Boolean(pendingDraft);
+          const showBadge = route.name === 'confirm' && Boolean(pendingAction);
 
           return (
             <Pressable

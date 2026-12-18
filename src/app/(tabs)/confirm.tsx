@@ -1,5 +1,5 @@
 // Ekran 3: Sesli Islem Onayi (Figma node-id: 1:118).
-// Sesle veya elle olusturulan taslak islemi veritabanina yazmadan once kullaniciya netce gosterir.
+// Gelir/gider kaydi, yeni borc ekleme ve mevcut borctan odeme dusme islemlerini onaylatir.
 
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -26,6 +26,7 @@ import { RADIUS, SPACING } from '@/constants/colors';
 import { FONT_FAMILY, scaledSize } from '@/constants/typography';
 import { usePendingTransaction } from '@/context/PendingTransactionContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { useDebts } from '@/hooks/useDebts';
 import { useTransactions } from '@/hooks/useTransactions';
 import { speakTurkish } from '@/services/speechService';
 import { CategoryId, TransactionType } from '@/types/finance';
@@ -38,29 +39,47 @@ import {
 
 export default function ConfirmTransactionScreen() {
   const { colors, preferences } = usePreferences();
-  const { pendingDraft, setPendingDraft, clearPendingDraft } = usePendingTransaction();
+  const { pendingAction, setPendingDraft, clearPendingAction } = usePendingTransaction();
   const { saveTransaction } = useTransactions();
+  const { openDebts, createDebt, payDebt } = useDebts();
 
-  // "Degistir" dugmesine basildiginda acilan sade duzenleme durumu.
+  // "Degistir" dugmesine basildiginda acilan duzenleme alanlari.
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editAmountText, setEditAmountText] = useState('');
   const [editType, setEditType] = useState<TransactionType>('expense');
   const [editCategoryId, setEditCategoryId] = useState<CategoryId>('mutfak');
+
+  // Borc odemesi ekraninda kullanicinin sectigi borc kimligi (null ise otomatik esleseni kullanir).
+  const [pickedDebtId, setPickedDebtId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
-  // "Degistir" dugmesine basildiginda aktif taslak degerlerini duzenleme alanlarina yukler.
+  // Borc odemesinde aktif secili borcu belirler.
+  const activeSelectedDebtId =
+    pendingAction?.kind === 'debt_payment'
+      ? pickedDebtId ?? pendingAction.matchedDebtId
+      : null;
+  const selectedDebt = openDebts.find((d) => d.id === activeSelectedDebtId) || null;
+
+  // "Degistir" dugmesine basildiginda mevcut taslak bilgilerini duzenleme kutularina yukler.
   const handleToggleEdit = () => {
-    if (!isEditing && pendingDraft) {
-      setEditTitle(pendingDraft.title);
-      setEditAmountText(String(pendingDraft.amount));
-      setEditType(pendingDraft.type);
-      setEditCategoryId(pendingDraft.categoryId);
+    if (!isEditing && pendingAction) {
+      if (pendingAction.kind === 'transaction') {
+        setEditTitle(pendingAction.draft.title);
+        setEditAmountText(String(pendingAction.draft.amount));
+        setEditType(pendingAction.draft.type);
+        setEditCategoryId(pendingAction.draft.categoryId);
+      } else if (pendingAction.kind === 'debt_add') {
+        setEditTitle(pendingAction.title);
+        setEditAmountText(String(pendingAction.amount));
+      } else if (pendingAction.kind === 'debt_payment') {
+        setEditAmountText(String(pendingAction.amount));
+      }
     }
     setIsEditing((prev) => !prev);
   };
 
-  // Elle yeni bir harcama kaydi olusturmak icin bos taslak acar.
+  // Elle yeni bir gelir veya harcama kaydi olusturmak icin bos taslak acar.
   const handleStartManualEntry = () => {
     setPendingDraft({
       title: 'Market Alışverişi',
@@ -79,47 +98,124 @@ export default function ConfirmTransactionScreen() {
     setIsEditing(true);
   };
 
-  // Duzenleme yapildiysa degisiklikleri taslaga uygular ve Firestore'a kaydeder.
+  // Onaylanan taslagi turune gore Firestore'a kaydeder.
   const handleConfirmAndSave = async () => {
-    if (!pendingDraft) {
-      return;
-    }
-
-    const finalAmount = isEditing ? parseAmountInput(editAmountText) : pendingDraft.amount;
-    const finalTitle = (isEditing ? editTitle : pendingDraft.title).trim();
-    const finalType = isEditing ? editType : pendingDraft.type;
-    const finalCategoryId = isEditing ? editCategoryId : pendingDraft.categoryId;
-
-    if (!finalTitle) {
-      Alert.alert('Eksik Bilgi', 'Lütfen işlem için kısa bir başlık yazın.');
-      return;
-    }
-    if (finalAmount <= 0) {
-      Alert.alert('Eksik Bilgi', 'Lütfen sıfırdan büyük bir tutar girin.');
+    if (!pendingAction) {
       return;
     }
 
     try {
       setIsSaving(true);
-      await saveTransaction({
-        ...pendingDraft,
-        title: finalTitle,
-        amount: finalAmount,
-        type: finalType,
-        categoryId: finalCategoryId,
-        categoryLabel: getCategoryLabel(finalCategoryId),
-      });
 
-      clearPendingDraft();
-      setIsEditing(false);
+      // 1. Normal gelir veya harcama kaydi
+      if (pendingAction.kind === 'transaction') {
+        const draft = pendingAction.draft;
+        const finalAmount = isEditing ? parseAmountInput(editAmountText) : draft.amount;
+        const finalTitle = (isEditing ? editTitle : draft.title).trim();
+        const finalType = isEditing ? editType : draft.type;
+        const finalCategoryId = isEditing ? editCategoryId : draft.categoryId;
 
-      if (preferences.readAloud) {
-        speakTurkish(`${formatCurrency(finalAmount)} tutarındaki kaydınız başarıyla eklendi.`);
+        if (!finalTitle) {
+          Alert.alert('Eksik Bilgi', 'Lütfen işlem için kısa bir başlık yazın.');
+          return;
+        }
+        if (finalAmount <= 0) {
+          Alert.alert('Eksik Bilgi', 'Lütfen sıfırdan büyük bir tutar girin.');
+          return;
+        }
+
+        await saveTransaction({
+          ...draft,
+          title: finalTitle,
+          amount: finalAmount,
+          type: finalType,
+          categoryId: finalCategoryId,
+          categoryLabel: getCategoryLabel(finalCategoryId),
+        });
+
+        if (preferences.readAloud) {
+          speakTurkish(`${formatCurrency(finalAmount)} tutarındaki kaydınız başarıyla eklendi.`);
+        }
       }
 
+      // 2. Yeni borc ekleme kaydi
+      if (pendingAction.kind === 'debt_add') {
+        const finalTitle = (isEditing ? editTitle : pendingAction.title).trim();
+        const finalAmount = isEditing ? parseAmountInput(editAmountText) : pendingAction.amount;
+
+        if (!finalTitle) {
+          Alert.alert('Eksik Bilgi', 'Lütfen borç için bir ad yazın.');
+          return;
+        }
+        if (finalAmount <= 0) {
+          Alert.alert('Eksik Bilgi', 'Lütfen sıfırdan büyük bir borç tutarı girin.');
+          return;
+        }
+
+        await createDebt({
+          title: finalTitle,
+          totalAmount: finalAmount,
+          date: pendingAction.date,
+        });
+
+        if (preferences.readAloud) {
+          speakTurkish(`${formatCurrency(finalAmount)} tutarındaki ${finalTitle} borcunuz kaydedildi.`);
+        }
+      }
+
+      // 3. Mevcut borctan odeme dusme + ayni zamanda bu ayin giderlerine ekleme
+      if (pendingAction.kind === 'debt_payment') {
+        if (!selectedDebt) {
+          Alert.alert('Borç Seçin', 'Lütfen önce hangi borcu ödediğinizi listeden seçin.');
+          return;
+        }
+
+        const finalAmount = isEditing ? parseAmountInput(editAmountText) : pendingAction.amount;
+        if (finalAmount <= 0) {
+          Alert.alert('Eksik Bilgi', 'Lütfen sıfırdan büyük bir ödeme tutarı girin.');
+          return;
+        }
+
+        const nextRemaining = await payDebt(
+          selectedDebt.id,
+          finalAmount,
+          selectedDebt.remainingAmount
+        );
+
+        // Kullanici tercihi geregi borc odemesi ayni zamanda aylik giderlere de yazilir.
+        await saveTransaction({
+          title: `${selectedDebt.title} Borç Ödemesi`,
+          amount: finalAmount,
+          type: 'expense',
+          categoryId: 'borc_odeme',
+          categoryLabel: getCategoryLabel('borc_odeme'),
+          date: pendingAction.date,
+          spokenText: pendingAction.spokenText,
+          source: 'voice',
+        });
+
+        if (preferences.readAloud) {
+          if (nextRemaining === 0) {
+            speakTurkish(
+              `${selectedDebt.title} borcunuzun tamamı ödendi ve harcamalarınıza eklendi.`
+            );
+          } else {
+            speakTurkish(
+              `${formatCurrency(finalAmount)} borç ödemeniz kaydedildi. Kalan ${selectedDebt.title} borcunuz ${formatCurrency(nextRemaining)}.`
+            );
+          }
+        }
+      }
+
+      clearPendingAction();
+      setPickedDebtId(null);
+      setIsEditing(false);
       router.replace('/(tabs)/summary');
     } catch {
-      Alert.alert('Kayıt Hatası', 'Kayıt eklenemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.');
+      Alert.alert(
+        'Kayıt Hatası',
+        'Kayıt eklenemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -127,12 +223,17 @@ export default function ConfirmTransactionScreen() {
 
   // Taslagi iptal edip Asistan ekranina doner.
   const handleCancel = () => {
-    clearPendingDraft();
+    clearPendingAction();
+    setPickedDebtId(null);
     setIsEditing(false);
     router.replace('/(tabs)');
   };
 
   const categoryOptions = editType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+  const spokenText =
+    pendingAction?.kind === 'transaction'
+      ? pendingAction.draft.spokenText
+      : pendingAction?.spokenText || '';
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top']}>
@@ -140,8 +241,7 @@ export default function ConfirmTransactionScreen() {
         {/* Baglamsal ust baslik: Geri Don + Kaydi Onayla */}
         <AppHeader title="Kaydı Onayla" mode="back" onBackPress={() => router.replace('/(tabs)')} />
 
-        {!pendingDraft ? (
-          // Onay bekleyen taslak yoksa sade yonlendirme ekrani
+        {!pendingAction ? (
           <View style={styles.emptyWrapper}>
             <View
               style={[
@@ -175,7 +275,8 @@ export default function ConfirmTransactionScreen() {
                     lineHeight: scaledSize(26, preferences.largeText),
                   },
                 ]}>
-                Sesli Asistan ile bir harcama söylediğinizde kontrol etmeniz için buraya gelir.
+                Sesli Asistan ile harcama, gelir veya borç söylediğinizde kontrol etmeniz için
+                buraya gelir.
               </Text>
             </View>
 
@@ -227,12 +328,12 @@ export default function ConfirmTransactionScreen() {
                       lineHeight: scaledSize(28, preferences.largeText),
                     },
                   ]}>
-                  {`"${pendingDraft.spokenText}"`}
+                  {`"${spokenText}"`}
                 </Text>
               </View>
             </View>
 
-            {/* Ana islem onay / duzenleme karti */}
+            {/* Ana onay / duzenleme karti */}
             <View
               style={[
                 styles.confirmCard,
@@ -241,9 +342,9 @@ export default function ConfirmTransactionScreen() {
                   borderColor: colors.primary,
                 },
               ]}>
-              {!isEditing ? (
+              {/* DURUM 1: NORMAL GELIR / HARCAMA */}
+              {pendingAction.kind === 'transaction' && !isEditing && (
                 <>
-                  {/* Salt okunur ozet gorunumu (Figma 1:118 ile birebir) */}
                   <View
                     style={[
                       styles.cardHeader,
@@ -269,14 +370,14 @@ export default function ConfirmTransactionScreen() {
                             lineHeight: scaledSize(32, preferences.largeText),
                           },
                         ]}>
-                        {pendingDraft.title}
+                        {pendingAction.draft.title}
                       </Text>
                     </View>
 
                     <View
                       style={[
                         styles.typePill,
-                        pendingDraft.type === 'income'
+                        pendingAction.draft.type === 'income'
                           ? {
                               backgroundColor: colors.successContainer,
                               borderColor: colors.success,
@@ -291,13 +392,13 @@ export default function ConfirmTransactionScreen() {
                           styles.typePillText,
                           {
                             color:
-                              pendingDraft.type === 'income'
+                              pendingAction.draft.type === 'income'
                                 ? colors.onSuccessContainer
                                 : colors.onErrorContainer,
                             fontSize: scaledSize(15, preferences.largeText),
                           },
                         ]}>
-                        {pendingDraft.type === 'income' ? 'Gelir' : 'Harcama'}
+                        {pendingAction.draft.type === 'income' ? 'Gelir' : 'Harcama'}
                       </Text>
                     </View>
                   </View>
@@ -322,7 +423,7 @@ export default function ConfirmTransactionScreen() {
                             fontSize: scaledSize(22, preferences.largeText),
                           },
                         ]}>
-                        {formatCurrency(pendingDraft.amount)}
+                        {formatCurrency(pendingAction.draft.amount)}
                       </Text>
                     </View>
 
@@ -345,7 +446,7 @@ export default function ConfirmTransactionScreen() {
                             fontSize: scaledSize(18, preferences.largeText),
                           },
                         ]}>
-                        {formatTurkishDate(pendingDraft.date)}
+                        {formatTurkishDate(pendingAction.draft.date)}
                       </Text>
                     </View>
 
@@ -368,13 +469,15 @@ export default function ConfirmTransactionScreen() {
                             fontSize: scaledSize(18, preferences.largeText),
                           },
                         ]}>
-                        {pendingDraft.categoryLabel}
+                        {pendingAction.draft.categoryLabel}
                       </Text>
                     </View>
                   </View>
                 </>
-              ) : (
-                // "Degistir" modu: kullanici baslik, tutar, tur ve bolumu duzenleyebilir
+              )}
+
+              {/* DURUM 1 DUZENLEME MODU */}
+              {pendingAction.kind === 'transaction' && isEditing && (
                 <View style={styles.editForm}>
                   <Text
                     style={[
@@ -499,9 +602,331 @@ export default function ConfirmTransactionScreen() {
                   </View>
                 </View>
               )}
+
+              {/* DURUM 2: YENI BORC EKLEME */}
+              {pendingAction.kind === 'debt_add' && !isEditing && (
+                <>
+                  <View
+                    style={[
+                      styles.cardHeader,
+                      { borderBottomColor: colors.outlineVariant },
+                    ]}>
+                    <View style={styles.cardHeaderLeft}>
+                      <Text
+                        style={[
+                          styles.smallLabel,
+                          {
+                            color: colors.onSurfaceVariant,
+                            fontSize: scaledSize(15, preferences.largeText),
+                          },
+                        ]}>
+                        Borç Adı
+                      </Text>
+                      <Text
+                        style={[
+                          styles.cardTitle,
+                          {
+                            color: colors.onSurface,
+                            fontSize: scaledSize(24, preferences.largeText),
+                          },
+                        ]}>
+                        {pendingAction.title}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.typePill,
+                        {
+                          backgroundColor: colors.warningContainer,
+                          borderColor: colors.warning,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.typePillText,
+                          {
+                            color: colors.onWarningContainer,
+                            fontSize: scaledSize(15, preferences.largeText),
+                          },
+                        ]}>
+                        Yeni Borç
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.detailRows}>
+                    <View style={styles.detailRow}>
+                      <Text
+                        style={[
+                          styles.detailKey,
+                          {
+                            color: colors.onSurfaceVariant,
+                            fontSize: scaledSize(18, preferences.largeText),
+                          },
+                        ]}>
+                        Toplam Borç:
+                      </Text>
+                      <Text
+                        style={[
+                          styles.amountValue,
+                          {
+                            color: colors.onSurface,
+                            fontSize: scaledSize(22, preferences.largeText),
+                          },
+                        ]}>
+                        {formatCurrency(pendingAction.amount)}
+                      </Text>
+                    </View>
+                    <View style={styles.detailRow}>
+                      <Text
+                        style={[
+                          styles.detailKey,
+                          {
+                            color: colors.onSurfaceVariant,
+                            fontSize: scaledSize(18, preferences.largeText),
+                          },
+                        ]}>
+                        Tarih:
+                      </Text>
+                      <Text
+                        style={[
+                          styles.detailValue,
+                          {
+                            color: colors.onSurface,
+                            fontSize: scaledSize(18, preferences.largeText),
+                          },
+                        ]}>
+                        {formatTurkishDate(pendingAction.date)}
+                      </Text>
+                    </View>
+                  </View>
+                </>
+              )}
+
+              {/* DURUM 2 DUZENLEME MODU */}
+              {pendingAction.kind === 'debt_add' && isEditing && (
+                <View style={styles.editForm}>
+                  <Text
+                    style={[
+                      styles.editHeading,
+                      {
+                        color: colors.onSurface,
+                        fontSize: scaledSize(20, preferences.largeText),
+                      },
+                    ]}>
+                    Borç Bilgilerini Düzenleyin
+                  </Text>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.smallLabel, { color: colors.onSurfaceVariant }]}>
+                      Borç Adı
+                    </Text>
+                    <TextInput
+                      value={editTitle}
+                      onChangeText={setEditTitle}
+                      placeholder="Örn: Ziraat Kredi Kartı"
+                      placeholderTextColor={colors.onSurfaceVariant}
+                      style={[
+                        styles.inputBox,
+                        {
+                          backgroundColor: colors.surfaceContainerLow,
+                          borderColor: colors.outline,
+                          color: colors.onSurface,
+                          fontSize: scaledSize(18, preferences.largeText),
+                        },
+                      ]}
+                    />
+                  </View>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.smallLabel, { color: colors.onSurfaceVariant }]}>
+                      Toplam Borç Tutarı (TL)
+                    </Text>
+                    <TextInput
+                      value={editAmountText}
+                      onChangeText={setEditAmountText}
+                      keyboardType="decimal-pad"
+                      placeholder="30000"
+                      placeholderTextColor={colors.onSurfaceVariant}
+                      style={[
+                        styles.inputBox,
+                        styles.amountInput,
+                        {
+                          backgroundColor: colors.surfaceContainerLow,
+                          borderColor: colors.outline,
+                          color: colors.onSurface,
+                          fontSize: scaledSize(22, preferences.largeText),
+                        },
+                      ]}
+                    />
+                  </View>
+                </View>
+              )}
+
+              {/* DURUM 3: BORC ODEMESI (Tek veya birden fazla borc secimi destekli) */}
+              {pendingAction.kind === 'debt_payment' && (
+                <View style={styles.editForm}>
+                  <View
+                    style={[
+                      styles.cardHeader,
+                      { borderBottomColor: colors.outlineVariant },
+                    ]}>
+                    <View style={styles.cardHeaderLeft}>
+                      <Text
+                        style={[
+                          styles.smallLabel,
+                          {
+                            color: colors.onSurfaceVariant,
+                            fontSize: scaledSize(15, preferences.largeText),
+                          },
+                        ]}>
+                        Borç Ödemesi
+                      </Text>
+                      <Text
+                        style={[
+                          styles.amountValue,
+                          {
+                            color: colors.onSurface,
+                            fontSize: scaledSize(24, preferences.largeText),
+                          },
+                        ]}>
+                        {formatCurrency(
+                          isEditing
+                            ? parseAmountInput(editAmountText) || pendingAction.amount
+                            : pendingAction.amount
+                        )}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.typePill,
+                        {
+                          backgroundColor: colors.secondaryContainer,
+                          borderColor: colors.secondary,
+                        },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.typePillText,
+                          {
+                            color: colors.onSecondaryContainer,
+                            fontSize: scaledSize(15, preferences.largeText),
+                          },
+                        ]}>
+                        Ödeme
+                      </Text>
+                    </View>
+                  </View>
+
+                  {isEditing && (
+                    <View style={styles.fieldGroup}>
+                      <Text style={[styles.smallLabel, { color: colors.onSurfaceVariant }]}>
+                        Ödenen Tutar (TL)
+                      </Text>
+                      <TextInput
+                        value={editAmountText}
+                        onChangeText={setEditAmountText}
+                        keyboardType="decimal-pad"
+                        style={[
+                          styles.inputBox,
+                          styles.amountInput,
+                          {
+                            backgroundColor: colors.surfaceContainerLow,
+                            borderColor: colors.outline,
+                            color: colors.onSurface,
+                            fontSize: scaledSize(22, preferences.largeText),
+                          },
+                        ]}
+                      />
+                    </View>
+                  )}
+
+                  {/* Acik borclar arasindan secim (belirsizse zorunlu, otomatik secildiyse degistirilebilir) */}
+                  <View style={styles.fieldGroup}>
+                    <Text
+                      style={[
+                        styles.smallLabel,
+                        {
+                          color: colors.onSurface,
+                          fontSize: scaledSize(16, preferences.largeText),
+                        },
+                      ]}>
+                      {openDebts.length > 1
+                        ? 'Hangi borcunuzdan düşülsün? (Seçin):'
+                        : 'Düşülecek Borç:'}
+                    </Text>
+
+                    {openDebts.map((debt) => {
+                      const isSelected = selectedDebt?.id === debt.id;
+                      const payAmt = isEditing
+                        ? parseAmountInput(editAmountText) || pendingAction.amount
+                        : pendingAction.amount;
+                      const previewRemaining = Math.max(0, debt.remainingAmount - payAmt);
+
+                      return (
+                        <Pressable
+                          key={debt.id}
+                          accessibilityRole="radio"
+                          accessibilityState={{ checked: isSelected }}
+                          onPress={() => setPickedDebtId(debt.id)}
+                          style={[
+                            styles.debtChoiceCard,
+                            {
+                              backgroundColor: isSelected
+                                ? colors.primary
+                                : colors.surfaceContainerLow,
+                              borderColor: isSelected ? colors.primary : colors.outline,
+                            },
+                          ]}>
+                          <View style={styles.debtChoiceTop}>
+                            <Text
+                              style={[
+                                styles.debtChoiceTitle,
+                                {
+                                  color: isSelected ? colors.onPrimary : colors.onSurface,
+                                  fontSize: scaledSize(18, preferences.largeText),
+                                },
+                              ]}>
+                              {debt.title}
+                            </Text>
+                            <MaterialCommunityIcons
+                              name={isSelected ? 'check-circle' : 'circle-outline'}
+                              size={24}
+                              color={isSelected ? colors.onPrimary : colors.outline}
+                            />
+                          </View>
+                          <Text
+                            style={[
+                              styles.debtChoiceMeta,
+                              {
+                                color: isSelected ? colors.onPrimary : colors.onSurfaceVariant,
+                                fontSize: scaledSize(15, preferences.largeText),
+                              },
+                            ]}>
+                            Mevcut Kalan: {formatCurrency(debt.remainingAmount)}
+                            {isSelected
+                              ? `  →  Ödeme Sonrası: ${formatCurrency(previewRemaining)}`
+                              : ''}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  <Text
+                    style={[
+                      styles.infoHint,
+                      {
+                        color: colors.onSurfaceVariant,
+                        fontSize: scaledSize(15, preferences.largeText),
+                      },
+                    ]}>
+                    Bu tutar hem seçtiğiniz borçtan düşülür hem de bu ayki harcamalarınıza (Borç
+                    Ödemesi) eklenir.
+                  </Text>
+                </View>
+              )}
             </View>
 
-            {/* Alt aksiyon butonlari: Onayla ve Kaydet + Degistir / Iptal Et */}
+            {/* Alt aksiyon butonlari */}
             <View style={styles.footerActions}>
               <TactileButton
                 label="Onayla ve Kaydet"
@@ -631,7 +1056,7 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   fieldGroup: {
-    gap: 6,
+    gap: 8,
   },
   inputBox: {
     minHeight: 56,
@@ -661,6 +1086,29 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontFamily: FONT_FAMILY.openSansBold,
+  },
+  debtChoiceCard: {
+    padding: 16,
+    borderRadius: RADIUS.md,
+    borderWidth: 2,
+    gap: 6,
+  },
+  debtChoiceTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  debtChoiceTitle: {
+    fontFamily: FONT_FAMILY.lexendSemiBold,
+    flex: 1,
+  },
+  debtChoiceMeta: {
+    fontFamily: FONT_FAMILY.openSansRegular,
+    fontVariant: ['tabular-nums'],
+  },
+  infoHint: {
+    fontFamily: FONT_FAMILY.openSansRegular,
   },
   footerActions: {
     gap: SPACING.md,
