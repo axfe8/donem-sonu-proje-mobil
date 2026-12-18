@@ -108,13 +108,25 @@ export default function SummaryScreen() {
             <>
               {/* 3 Yuksek Kontrastli Ozet Karti: Gelir, Gider, Kalan */}
               <View style={styles.metricsStack}>
-                {/* 1. Toplam Gelir karti + Gelir Ekle veya Duzenle butonu */}
-                <View
-                  style={[
+                {/* 1. Toplam Gelir karti (dokunulunca gelir kayitlarini listeler ve silmeye izin verir) */}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Gelir kayıtlarını gör"
+                  onPress={() =>
+                    router.push({
+                      pathname: '/category-detail',
+                      params: {
+                        type: 'income',
+                        categoryLabel: 'Gelir Kayıtları',
+                      },
+                    })
+                  }
+                  style={({ pressed }) => [
                     styles.metricCard,
                     {
                       backgroundColor: colors.successContainer,
                       borderColor: colors.success,
+                      opacity: pressed ? 0.85 : 1,
                     },
                   ]}>
                   <View style={styles.metricTopRow}>
@@ -147,14 +159,24 @@ export default function SummaryScreen() {
                     </Text>
                   </View>
 
-                  <TactileButton
-                    label="Gelir Ekle veya Düzenle"
-                    iconName="plus-circle-outline"
-                    variant="successOutline"
-                    minHeight={48}
-                    onPress={() => router.push('/add-income')}
-                  />
-                </View>
+                  <View style={styles.incomeHintRow}>
+                    <Text
+                      style={[
+                        styles.incomeHintText,
+                        {
+                          color: colors.onSuccessContainer,
+                          fontSize: scaledSize(15, preferences.largeText),
+                        },
+                      ]}>
+                      Gelir kayıtlarını görmek için dokunun
+                    </Text>
+                    <MaterialCommunityIcons
+                      name="arrow-right"
+                      size={20}
+                      color={colors.onSuccessContainer}
+                    />
+                  </View>
+                </Pressable>
 
                 {/* 2. Toplam Gider karti */}
                 <View
@@ -455,6 +477,15 @@ const styles = StyleSheet.create({
     fontFamily: FONT_FAMILY.firaCodeBold,
     textAlign: 'right',
     flexShrink: 1,
+  },
+  incomeHintRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 4,
+  },
+  incomeHintText: {
+    fontFamily: FONT_FAMILY.openSansBold,
   },
   insightCard: {
     padding: 18,

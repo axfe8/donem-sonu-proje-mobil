@@ -17,17 +17,23 @@ import { Transaction } from '@/types/finance';
 import { formatCurrency, formatTurkishDate } from '@/utils/formatters';
 
 export default function CategoryDetailScreen() {
-  const params = useLocalSearchParams<{ categoryId?: string; categoryLabel?: string }>();
+  const params = useLocalSearchParams<{
+    type?: string;
+    categoryId?: string;
+    categoryLabel?: string;
+  }>();
   const { colors, preferences } = usePreferences();
   const { transactions, removeTransaction } = useTransactions();
   const summary = useFinancialSummary(transactions);
 
+  const isIncomeList = params.type === 'income';
   const categoryId = params.categoryId || '';
-  const categoryLabel = params.categoryLabel || 'Harcama Kayıtları';
+  const categoryLabel =
+    params.categoryLabel || (isIncomeList ? 'Gelir Kayıtları' : 'Harcama Kayıtları');
 
-  // Sadece secilen kategoriye ve mevcut aya ait harcamalari filtreler.
-  const categoryItems = summary.transactions.filter(
-    (tx) => tx.type === 'expense' && tx.categoryId === categoryId
+  // Gelir listesi acildiysa mevcut ayin tum gelirlerini, aksi halde secilen harcama bolumunu filtreler.
+  const categoryItems = summary.transactions.filter((tx) =>
+    isIncomeList ? tx.type === 'income' : tx.type === 'expense' && tx.categoryId === categoryId
   );
 
   // Tek bir harcama kaydini kullanici onayi ile siler.
@@ -75,7 +81,9 @@ export default function CategoryDetailScreen() {
                     fontSize: scaledSize(18, preferences.largeText),
                   },
                 ]}>
-                Bu bölümde harcama kaydı kalmadı.
+                {isIncomeList
+                  ? 'Bu ay için gelir kaydı bulunmuyor.'
+                  : 'Bu bölümde harcama kaydı kalmadı.'}
               </Text>
             </View>
           ) : (
@@ -113,7 +121,7 @@ export default function CategoryDetailScreen() {
                     style={[
                       styles.itemAmount,
                       {
-                        color: colors.error,
+                        color: isIncomeList ? colors.success : colors.error,
                         fontSize: scaledSize(20, preferences.largeText),
                       },
                     ]}>

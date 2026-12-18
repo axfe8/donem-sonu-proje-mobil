@@ -274,7 +274,7 @@ export default function AssistantScreen() {
               <Pressable
                 accessibilityRole="button"
                 disabled={isProcessing}
-                onPress={() => router.push('/add-income')}
+                onPress={() => handleSendText('Bu ay ne kadar param kaldı?')}
                 style={({ pressed }) => [
                   styles.quickCard,
                   {
@@ -291,7 +291,7 @@ export default function AssistantScreen() {
                       fontSize: scaledSize(18, preferences.largeText),
                     },
                   ]}>
-                  Aylık gelirimi eklemek istiyorum
+                  Bu ay ne kadar param kaldı?
                 </Text>
                 <MaterialCommunityIcons name="arrow-right" size={24} color={colors.primary} />
               </Pressable>

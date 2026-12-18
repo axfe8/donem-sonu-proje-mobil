@@ -42,8 +42,6 @@ function AppNavigator() {
         <Stack.Screen name="index" />
         {/* 3 sekmeli ana uygulama kabugu (Asistan, Ozet, Onay) */}
         <Stack.Screen name="(tabs)" />
-        {/* 5. Gelir Ekleme ekrani */}
-        <Stack.Screen name="add-income" />
         {/* Yardim, erisilebilirlik ayarlari ve hibrit hesap yonetimi */}
         <Stack.Screen name="help-settings" />
         {/* Kategori harcama kayitlari detay ve silme ekrani */}

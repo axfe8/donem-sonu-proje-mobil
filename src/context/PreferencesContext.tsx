@@ -10,9 +10,9 @@ import { UserPreferences } from '@/types/finance';
 const STORAGE_KEY = 'akrep_user_preferences_v1';
 
 const DEFAULT_PREFERENCES: UserPreferences = {
-  darkMode: false,
-  largeText: false,
-  readAloud: true, // Yasli kullanicilar icin varsayilan olarak sesli okuma acik
+  darkMode: true, // Varsayilan olarak koyu tema acik
+  largeText: true, // Varsayilan olarak buyuk yazi modu acik
+  readAloud: true, // Varsayilan olarak sesli okuma acik
   hasCompletedOnboarding: false,
 };
 

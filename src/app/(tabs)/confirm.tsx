@@ -186,7 +186,7 @@ export default function ConfirmTransactionScreen() {
               onPress={() => router.replace('/(tabs)')}
             />
             <TactileButton
-              label="Elle Harcama Ekle"
+              label="Elle Gelir veya Harcama Ekle"
               iconName="pencil-outline"
               variant="secondary"
               onPress={handleStartManualEntry}
