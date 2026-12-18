@@ -18,27 +18,30 @@ function getChatCollection(uid: string) {
   return collection(db, 'users', uid, 'chatMessages');
 }
 
-// Sohbet mesajlarini gercek zamanli olarak dinler (en yeni 50 mesaj).
+// Sohbet mesajlarini gercek zamanli olarak dinler (en yeni 50 mesaj, eskiden yeniye sirali).
 export function subscribeChatMessages(
   uid: string,
   onUpdate: (messages: ChatMessage[]) => void,
   onError?: (error: Error) => void
 ): () => void {
-  const q = query(getChatCollection(uid), orderBy('createdAt', 'asc'), limit(50));
+  // En son eklenen 50 mesaji almak icin azalan sirada cekip ekranda kronolojik gostermek icin ters ceviriyoruz.
+  const q = query(getChatCollection(uid), orderBy('createdAt', 'desc'), limit(50));
 
   return onSnapshot(
     q,
     (snapshot) => {
-      const messages: ChatMessage[] = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          id: docSnap.id,
-          role: data.role === 'user' ? 'user' : 'assistant',
-          text: String(data.text || ''),
-          createdAt: Number(data.createdAt || Date.now()),
-          redirectedToConfirm: Boolean(data.redirectedToConfirm),
-        };
-      });
+      const messages: ChatMessage[] = snapshot.docs
+        .map((docSnap) => {
+          const data = docSnap.data();
+          return {
+            id: docSnap.id,
+            role: (data.role === 'user' ? 'user' : 'assistant') as ChatMessage['role'],
+            text: String(data.text || ''),
+            createdAt: Number(data.createdAt || Date.now()),
+            redirectedToConfirm: Boolean(data.redirectedToConfirm),
+          };
+        })
+        .reverse();
       onUpdate(messages);
     },
     (error) => {
