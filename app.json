@@ -1,36 +1,46 @@
 {
   "expo": {
-    "name": "donem-sonu-proje-mobil",
-    "slug": "donem-sonu-proje-mobil",
+    "name": "Akrep",
+    "slug": "akrep-finans",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
-    "scheme": "donemsonuprojemobil",
+    "icon": "./assets/images/akrep-logo.png",
+    "scheme": "akrep",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "supportsTablet": false,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Akrep, harcamalarınızı ve sorularınızı sesle kaydedebilmeniz için mikrofonunuza erişir."
+      }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#003773",
+        "foregroundImage": "./assets/images/akrep-logo.png"
       },
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "server",
-      "favicon": "./assets/images/favicon.png"
+      "output": "static",
+      "favicon": "./assets/images/akrep-logo.png"
     },
     "plugins": [
       "expo-router",
       [
+        "expo-audio",
+        {
+          "microphonePermission": "Akrep, konuşarak gelir ve gider ekleyebilmeniz için mikrofon iznine ihtiyaç duyar."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#003773",
+          "image": "./assets/images/akrep-logo.png",
+          "imageWidth": 120
         }
       ]
     ],

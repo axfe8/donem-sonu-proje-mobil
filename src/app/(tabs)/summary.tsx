@@ -1,0 +1,514 @@
+// Ekran 4: Aylik Ozet ve Analiz (Figma node-id: 1:176).
+// Toplam gelir, toplam gider, kalan bakiye, Gemini destekli Asistan Ozeti ve kategori harcamalarini gosterir.
+
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { AppHeader } from '@/components/AppHeader';
+import { TactileButton } from '@/components/TactileButton';
+import { RADIUS, SPACING } from '@/constants/colors';
+import { FONT_FAMILY, scaledSize } from '@/constants/typography';
+import { usePreferences } from '@/context/PreferencesContext';
+import { useFinancialSummary } from '@/hooks/useFinancialSummary';
+import { useTransactions } from '@/hooks/useTransactions';
+import { generateMonthlyInsight } from '@/services/geminiService';
+import { formatCurrency } from '@/utils/formatters';
+
+export default function SummaryScreen() {
+  const { colors, preferences } = usePreferences();
+  const { transactions, loading } = useTransactions();
+  const summary = useFinancialSummary(transactions);
+
+  const [insightText, setInsightText] = useState(
+    'Bu ay için henüz kayıt yok. Sesli Asistan ile harcamalarınızı veya gelirinizi kolayca ekleyebilirsiniz.'
+  );
+  const [insightLoading, setInsightLoading] = useState(false);
+
+  // Islem toplamlari degistiginde Gemini'den guncel sade Turkce aylik ozet alir.
+  useEffect(() => {
+    let active = true;
+
+    async function loadInsight() {
+      if (summary.totalIncome === 0 && summary.totalExpense === 0) {
+        setInsightText(
+          'Bu ay için henüz kayıt yok. Sesli Asistan ile harcamalarınızı veya gelirinizi kolayca ekleyebilirsiniz.'
+        );
+        return;
+      }
+
+      try {
+        setInsightLoading(true);
+        const text = await generateMonthlyInsight(summary);
+        if (active) {
+          setInsightText(text);
+        }
+      } catch {
+        // Yapay zeka baglantisi gecici olarak basarisizsa yerel basit ozet gosterir.
+        if (active) {
+          const topCategory = summary.categoryBreakdown[0]?.categoryLabel;
+          setInsightText(
+            topCategory
+              ? `Bu ay en çok ${topCategory} bölümüne harcama yaptınız. Kalan tutarınız ${formatCurrency(summary.remaining)}.`
+              : `Bu ay toplam ${formatCurrency(summary.totalIncome)} gelir ve ${formatCurrency(summary.totalExpense)} gider kaydettiniz.`
+          );
+        }
+      } finally {
+        if (active) {
+          setInsightLoading(false);
+        }
+      }
+    }
+
+    loadInsight();
+    return () => {
+      active = false;
+    };
+  }, [summary]);
+
+  return (
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top']}>
+      <View style={styles.container}>
+        {/* Paylasilan ust baslik: Akrep logosu + Aylik Ozet + Yardim */}
+        <AppHeader title="Aylık Özet" mode="root" />
+
+        <ScrollView
+          style={styles.scrollView}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}>
+          {/* Donem basligi: Aralik 2026 | 1-18 Aralik */}
+          <View style={styles.periodRow}>
+            <Text
+              style={[
+                styles.periodTitle,
+                {
+                  color: colors.onSurface,
+                  fontSize: scaledSize(24, preferences.largeText),
+                },
+              ]}>
+              {summary.monthLabel}
+            </Text>
+            <Text
+              style={[
+                styles.periodRange,
+                {
+                  color: colors.onSurfaceVariant,
+                  fontSize: scaledSize(15, preferences.largeText),
+                },
+              ]}>
+              {summary.rangeLabel}
+            </Text>
+          </View>
+
+          {loading ? (
+            <ActivityIndicator size="large" color={colors.primary} style={styles.loader} />
+          ) : (
+            <>
+              {/* 3 Yuksek Kontrastli Ozet Karti: Gelir, Gider, Kalan */}
+              <View style={styles.metricsStack}>
+                {/* 1. Toplam Gelir karti + Gelir Ekle veya Duzenle butonu */}
+                <View
+                  style={[
+                    styles.metricCard,
+                    {
+                      backgroundColor: colors.successContainer,
+                      borderColor: colors.success,
+                    },
+                  ]}>
+                  <View style={styles.metricTopRow}>
+                    <View style={styles.metricLabelGroup}>
+                      <MaterialCommunityIcons
+                        name="arrow-down"
+                        size={24}
+                        color={colors.onSuccessContainer}
+                      />
+                      <Text
+                        style={[
+                          styles.metricTitle,
+                          {
+                            color: colors.onSuccessContainer,
+                            fontSize: scaledSize(20, preferences.largeText),
+                          },
+                        ]}>
+                        Toplam{'\n'}Gelir
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.metricAmount,
+                        {
+                          color: colors.onSuccessContainer,
+                          fontSize: scaledSize(22, preferences.largeText),
+                        },
+                      ]}>
+                      {formatCurrency(summary.totalIncome)}
+                    </Text>
+                  </View>
+
+                  <TactileButton
+                    label="Gelir Ekle veya Düzenle"
+                    iconName="plus-circle-outline"
+                    variant="successOutline"
+                    minHeight={48}
+                    onPress={() => router.push('/add-income')}
+                  />
+                </View>
+
+                {/* 2. Toplam Gider karti */}
+                <View
+                  style={[
+                    styles.metricCardRow,
+                    {
+                      backgroundColor: colors.errorContainer,
+                      borderColor: colors.error,
+                    },
+                  ]}>
+                  <View style={styles.metricLabelGroup}>
+                    <MaterialCommunityIcons
+                      name="arrow-up"
+                      size={24}
+                      color={colors.onErrorContainer}
+                    />
+                    <Text
+                      style={[
+                        styles.metricTitle,
+                        {
+                          color: colors.onErrorContainer,
+                          fontSize: scaledSize(20, preferences.largeText),
+                        },
+                      ]}>
+                      Toplam{'\n'}Gider
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.metricAmount,
+                      {
+                        color: colors.onErrorContainer,
+                        fontSize: scaledSize(22, preferences.largeText),
+                      },
+                    ]}>
+                    {formatCurrency(summary.totalExpense)}
+                  </Text>
+                </View>
+
+                {/* 3. Kalan bakiye karti */}
+                <View
+                  style={[
+                    styles.metricCardRow,
+                    {
+                      backgroundColor: colors.surfaceContainerLow,
+                      borderColor: colors.primary,
+                    },
+                  ]}>
+                  <View style={styles.metricLabelGroup}>
+                    <MaterialCommunityIcons
+                      name="piggy-bank-outline"
+                      size={24}
+                      color={colors.primary}
+                    />
+                    <Text
+                      style={[
+                        styles.metricTitle,
+                        {
+                          color: colors.onSurface,
+                          fontSize: scaledSize(20, preferences.largeText),
+                        },
+                      ]}>
+                      Kalan
+                    </Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.metricAmount,
+                      {
+                        color: colors.primary,
+                        fontSize: scaledSize(22, preferences.largeText),
+                      },
+                    ]}>
+                    {formatCurrency(summary.remaining)}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Asistan Ozeti karti */}
+              <View
+                style={[
+                  styles.insightCard,
+                  {
+                    backgroundColor: colors.surfaceContainerLow,
+                    borderColor: colors.outline,
+                  },
+                ]}>
+                <View style={styles.insightHeader}>
+                  <MaterialCommunityIcons
+                    name="lightbulb-outline"
+                    size={24}
+                    color={colors.secondary}
+                  />
+                  <Text
+                    style={[
+                      styles.sectionHeading,
+                      {
+                        color: colors.onSurface,
+                        fontSize: scaledSize(20, preferences.largeText),
+                      },
+                    ]}>
+                    Asistan Özeti
+                  </Text>
+                </View>
+                {insightLoading ? (
+                  <ActivityIndicator size="small" color={colors.primary} />
+                ) : (
+                  <Text
+                    style={[
+                      styles.insightText,
+                      {
+                        color: colors.onSurface,
+                        fontSize: scaledSize(18, preferences.largeText),
+                        lineHeight: scaledSize(28, preferences.largeText),
+                      },
+                    ]}>
+                    {insightText}
+                  </Text>
+                )}
+              </View>
+
+              {/* Nereye Harcandi? kategori listesi */}
+              <View style={styles.breakdownSection}>
+                <Text
+                  style={[
+                    styles.sectionHeading,
+                    {
+                      color: colors.onSurface,
+                      fontSize: scaledSize(20, preferences.largeText),
+                    },
+                  ]}>
+                  Nereye Harcandı?
+                </Text>
+
+                {summary.categoryBreakdown.length === 0 ? (
+                  <View
+                    style={[
+                      styles.emptyCategoryBox,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.outline,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        styles.emptyCategoryText,
+                        {
+                          color: colors.onSurfaceVariant,
+                          fontSize: scaledSize(16, preferences.largeText),
+                        },
+                      ]}>
+                      Bu ay henüz harcama kaydınız bulunmuyor.
+                    </Text>
+                  </View>
+                ) : (
+                  summary.categoryBreakdown.map((item) => (
+                    <Pressable
+                      key={item.categoryId}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.categoryLabel} kayıtlarını gör`}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/category-detail',
+                          params: {
+                            categoryId: item.categoryId,
+                            categoryLabel: item.categoryLabel,
+                          },
+                        })
+                      }
+                      style={({ pressed }) => [
+                        styles.categoryRow,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.outline,
+                          opacity: pressed ? 0.85 : 1,
+                        },
+                      ]}>
+                      <View style={styles.categoryLeft}>
+                        <Text
+                          style={[
+                            styles.categoryTitle,
+                            {
+                              color: colors.onSurface,
+                              fontSize: scaledSize(20, preferences.largeText),
+                            },
+                          ]}>
+                          {item.categoryLabel}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.categoryCount,
+                            {
+                              color: colors.onSurfaceVariant,
+                              fontSize: scaledSize(16, preferences.largeText),
+                            },
+                          ]}>
+                          {item.count} harcama kaydı
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          styles.categoryAmount,
+                          {
+                            color: colors.onSurface,
+                            fontSize: scaledSize(22, preferences.largeText),
+                          },
+                        ]}>
+                        {formatCurrency(item.totalAmount)}
+                      </Text>
+                    </Pressable>
+                  ))
+                )}
+              </View>
+            </>
+          )}
+
+          {/* Alt hizli erisim butonu: Sesle Soru Sor */}
+          <View style={[styles.bottomCta, { borderTopColor: colors.outlineVariant }]}>
+            <TactileButton
+              label="Sesle Soru Sor"
+              iconName="microphone-outline"
+              variant="primary"
+              minHeight={60}
+              onPress={() => router.replace('/(tabs)')}
+            />
+          </View>
+        </ScrollView>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+  },
+  container: {
+    flex: 1,
+    paddingHorizontal: SPACING.page,
+    paddingTop: SPACING.sm,
+    gap: SPACING.md,
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    gap: SPACING.md,
+    paddingBottom: 24,
+  },
+  periodRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  periodTitle: {
+    fontFamily: FONT_FAMILY.lexendBold,
+  },
+  periodRange: {
+    fontFamily: FONT_FAMILY.openSansBold,
+  },
+  loader: {
+    marginVertical: 32,
+  },
+  metricsStack: {
+    gap: 10,
+  },
+  metricCard: {
+    padding: 18,
+    borderRadius: RADIUS.lg,
+    borderWidth: 2,
+    gap: 12,
+  },
+  metricCardRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 18,
+    borderRadius: RADIUS.lg,
+    borderWidth: 2,
+    gap: SPACING.sm,
+  },
+  metricTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.sm,
+  },
+  metricLabelGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  metricTitle: {
+    fontFamily: FONT_FAMILY.lexendSemiBold,
+    lineHeight: 26,
+  },
+  metricAmount: {
+    fontFamily: FONT_FAMILY.firaCodeBold,
+    textAlign: 'right',
+    flexShrink: 1,
+  },
+  insightCard: {
+    padding: 18,
+    borderRadius: RADIUS.lg,
+    borderWidth: 2,
+    gap: 6,
+  },
+  insightHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sectionHeading: {
+    fontFamily: FONT_FAMILY.lexendSemiBold,
+  },
+  insightText: {
+    fontFamily: FONT_FAMILY.openSansRegular,
+  },
+  breakdownSection: {
+    gap: 10,
+  },
+  emptyCategoryBox: {
+    padding: 18,
+    borderRadius: RADIUS.md,
+    borderWidth: 2,
+  },
+  emptyCategoryText: {
+    fontFamily: FONT_FAMILY.openSansRegular,
+  },
+  categoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 18,
+    borderRadius: RADIUS.md,
+    borderWidth: 2,
+    gap: SPACING.sm,
+  },
+  categoryLeft: {
+    flex: 1,
+    gap: 4,
+  },
+  categoryTitle: {
+    fontFamily: FONT_FAMILY.lexendSemiBold,
+  },
+  categoryCount: {
+    fontFamily: FONT_FAMILY.openSansRegular,
+  },
+  categoryAmount: {
+    fontFamily: FONT_FAMILY.firaCodeBold,
+    textAlign: 'right',
+  },
+  bottomCta: {
+    borderTopWidth: 2,
+    paddingTop: 14,
+  },
+});
