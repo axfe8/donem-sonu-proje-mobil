@@ -15,15 +15,16 @@ import { formatCurrency, formatTurkishDate, getTodayIsoDate } from '@/utils/form
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-// Ortam degiskenlerinden API anahtari ve model adini okur.
-function getGeminiConfig(): { apiKey: string; model: string } {
+// Ortam degiskenlerinden API anahtari, ana model ve istege bagli STT model adini okur.
+function getGeminiConfig(): { apiKey: string; model: string; sttModel: string } {
   const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim() || '';
   const model = process.env.EXPO_PUBLIC_GEMINI_MODEL?.trim() || 'gemini-3.5-flash-lite';
+  const sttModel = process.env.EXPO_PUBLIC_GEMINI_STT_MODEL?.trim() || model;
 
   if (!apiKey) {
     throw new Error('Yapay zeka anahtarı eksik. Lütfen .env dosyasını kontrol edin.');
   }
-  return { apiKey, model };
+  return { apiKey, model, sttModel };
 }
 
 const TURKISH_MONTH_NAMES = [
@@ -257,10 +258,12 @@ function sanitizeDebtCategoryId(raw: string | undefined): DebtCategoryId {
 // Gemini REST API'ye ortak POST istegi atan yardimci fonksiyon.
 async function callGeminiApi(
   parts: Record<string, unknown>[],
-  expectJson: boolean
+  expectJson: boolean,
+  options?: { modelOverride?: string; temperature?: number }
 ): Promise<string> {
   const { apiKey, model } = getGeminiConfig();
-  const url = `${GEMINI_API_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const targetModel = options?.modelOverride || model;
+  const url = `${GEMINI_API_BASE}/${targetModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const body: Record<string, unknown> = {
     contents: [{ role: 'user', parts }],
@@ -269,11 +272,11 @@ async function callGeminiApi(
   if (expectJson) {
     body.generationConfig = {
       responseMimeType: 'application/json',
-      temperature: 0.2,
+      temperature: options?.temperature ?? 0.2,
     };
   } else {
     body.generationConfig = {
-      temperature: 0.4,
+      temperature: options?.temperature ?? 0.4,
     };
   }
 
@@ -410,7 +413,41 @@ function parseAnalysisJson(rawText: string, fallbackTranscript: string): GeminiA
   return result;
 }
 
-// Kaydedilen ses dosyasini (base64) Gemini'ye gonderir; sesi yazıya doker ve islem/borc/soru ayristirir.
+// 1. Adim (Saf STT): Sadece ses kaydini gonderip dusuk sicaklikla (0.0) temiz Turkce metne cevirir.
+export async function transcribeAudio(audioBase64: string, mimeType: string): Promise<string> {
+  const { sttModel } = getGeminiConfig();
+  const sttPrompt = [
+    'Bu Türkçe ses kaydını birebir, eksiksiz ve anlaşılır biçimde yazıya dök.',
+    'Konuşmacı yaşlı olabilir, yavaş konuşabilir veya yöresel şive kullanabilir; söylediği kelimeleri ve para tutarlarını doğru yaz (örnek: 15.000 lira, 450 TL).',
+    'Yorum, açıklama, tırnak işareti veya ek metin yazma; yalnızca konuşulan cümleyi döndür.',
+    'Ses tamamen boşsa, anlaşılmıyorsa veya yalnızca ortam gürültüsü varsa sadece BOS yaz.',
+  ].join('\n');
+
+  const rawTranscript = await callGeminiApi(
+    [
+      {
+        inlineData: {
+          mimeType,
+          data: audioBase64,
+        },
+      },
+      { text: sttPrompt },
+    ],
+    false,
+    { modelOverride: sttModel, temperature: 0 }
+  );
+
+  // Basindaki/sonundaki tirnak ve bosluklari temizler.
+  const cleaned = rawTranscript.replace(/^["'«»]+|["'«»]+$/g, '').trim();
+  const upper = cleaned.toUpperCase();
+  if (!cleaned || upper === 'BOS' || upper === 'BOŞ') {
+    return '';
+  }
+
+  return cleaned;
+}
+
+// 2 adimli ses analizi: once saf STT ile sesi metne cevirir, ardindan metni finansal baglamda analiz eder.
 export async function analyzeVoiceInput(
   audioBase64: string,
   mimeType: string,
@@ -419,21 +456,30 @@ export async function analyzeVoiceInput(
   openDebts: Debt[],
   recentHistory: ChatMessage[]
 ): Promise<GeminiAnalysisResult> {
-  const prompt = buildAnalysisPrompt(summary, allTransactions, openDebts, recentHistory);
-  const rawResponse = await callGeminiApi(
-    [
-      {
-        inlineData: {
-          mimeType,
-          data: audioBase64,
-        },
-      },
-      { text: prompt },
-    ],
-    true
+  // Adim 1: Finansal baglam gurultusu olmadan sesi yalnizca yazıya doker.
+  const transcript = await transcribeAudio(audioBase64, mimeType);
+
+  if (!transcript) {
+    return {
+      transcript: 'Ses anlaşılamadı',
+      intent: 'unclear',
+      replyText: 'Sesinizi net duyamadım. Lütfen mikrofona biraz daha yakın ve tane tane tekrar söyler misiniz?',
+    };
+  }
+
+  // Adim 2: Temiz metni mevcut finansal analiz akisina gonderir.
+  const analysis = await analyzeTextInput(
+    transcript,
+    summary,
+    allTransactions,
+    openDebts,
+    recentHistory
   );
 
-  return parseAnalysisJson(rawResponse, 'Sesli mesajınız');
+  return {
+    ...analysis,
+    transcript,
+  };
 }
 
 // Kullanicinin yazdigi metni veya hizli soru dugmesini Gemini ile analiz eder.
